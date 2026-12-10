@@ -230,6 +230,7 @@ $('#extractBtn').addEventListener('click', (e) => busy(e.target, async () => {
   $('#orderNumber').value = r.order_number || '';
   ship.items = r.items.length ? r.items.map((i) => ({ device: i.device || '', quantity: i.quantity || '', product_text: i.product_text })) : [{ device: '', quantity: '' }];
   renderItems();
+  itemsChanged();
   const box = clear($('#extractMsgs'));
   if (r.missing_fields.length) box.append(msg('bad', `Missing — enter these yourself (never guessed): ${r.missing_fields.join(', ')}`));
   for (const w of r.warnings) box.append(msg('warn', w));
@@ -333,22 +334,23 @@ segment($('#shipModeSeg'), 'mode', (m) => { ship.mode = m; });
 
 $('#packBtn').addEventListener('click', (e) => busy(e.target, suggestShipPackages));
 
-// When devices or quantities change, re-pick boxes and re-estimate weights
-// (only once packages exist, so an empty screen stays empty until asked).
+// When devices or quantities change, pick boxes and estimate weights
+// automatically (no need to click Suggest packages).
 let itemsTimer;
 function itemsChanged() {
   if (loadingDraft) return;
   clearTimeout(itemsTimer);
   itemsTimer = setTimeout(async () => {
     const items = ship.items.filter((i) => i.device && Number(i.quantity) > 0);
-    if (!items.length || !ship.packages.length) return;
+    if (!items.length) return;
+    const had = ship.packages.length > 0;
     const tally = (list) => JSON.stringify(Object.entries(list.reduce((m, c) => ({ ...m, [c.device]: (m[c.device] || 0) + Number(c.quantity) }), {})).sort());
     const packed = tally(ship.packages.flatMap((p) => p.contents || []));
     const want = tally(items);
     if (packed === want) return; // packages already hold exactly these devices
     try {
       await suggestShipPackages();
-      toast('Devices changed: box sizes and weights updated. Re-weigh before buying.');
+      toast(had ? 'Devices changed: box sizes and weights updated. Re-weigh before buying.' : 'Packages suggested. Weigh the packed boxes before buying.');
     } catch (e) { toast(e.message, 6000); }
   }, 700);
 }

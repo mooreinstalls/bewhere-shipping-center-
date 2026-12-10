@@ -23,3 +23,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-09 | 11:08 PM | Changing device quantities re-picks box sizes and weights automatically |
 | 2026-12-09 | 11:11 PM | Home dashboard boxes for In transit and Delayed (click to open History filtered) |
 | 2026-12-09 | 11:16 PM | One "Open label to print" and one "Download label" button per shipment; multi-box labels merged into one PDF |
+| 2026-12-10 | 12:06 AM | Packages are suggested automatically as soon as devices are entered or an order is read |
