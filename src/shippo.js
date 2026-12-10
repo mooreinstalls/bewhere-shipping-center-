@@ -156,17 +156,25 @@ export async function rateShipment(o) {
   // Shippo/the carrier swaps them. Do not swap manually.
   if (o.isReturn) body.extra.is_return = true;
 
-  const data = await call('POST', '/shipments', body);
+  // UPS/FedEx sometimes answer "Too Many Requests" (busy, especially Shippo's
+  // shared test accounts). Wait and ask again a couple of times before giving up.
   const allowed = new Set(accounts);
-  const rates = (data.rates || [])
-    .filter((r) => allowed.has(r.carrier_account))
-    .map(simplifyRate)
-    .sort((a, b) => Number(a.amount) - Number(b.amount));
-  return {
-    shipment_id: data.object_id,
-    rates,
-    messages: (data.messages || []).map((m) => `${m.source || ''}: ${m.text || m.code || ''}`.trim()),
-  };
+  let data, rates, messages;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, attempt * 2500));
+    data = await call('POST', '/shipments', body);
+    rates = (data.rates || [])
+      .filter((r) => allowed.has(r.carrier_account))
+      .map(simplifyRate)
+      .sort((a, b) => Number(a.amount) - Number(b.amount));
+    messages = [...new Set((data.messages || []).map((m) => `${m.source || ''}: ${m.text || m.code || ''}`.trim()))];
+    const throttled = messages.some((m) => /too many requests|rate limit|429/i.test(m));
+    if (rates.length || !throttled) break;
+  }
+  messages = messages.map((m) => (/too many requests/i.test(m)
+    ? `${m.split(':')[0]} is busy right now (too many requests). Wait a minute and click Compare rates again.`
+    : m));
+  return { shipment_id: data.object_id, rates, messages: [...new Set(messages)] };
 }
 
 /** Buys a label for a rate. Returns tracking + every label URL (multi-piece safe). */

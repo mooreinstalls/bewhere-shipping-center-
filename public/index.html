@@ -20,6 +20,7 @@
     <symbol id="i-ship" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10"/></symbol>
     <symbol id="i-pack" viewBox="0 0 24 24"><path d="M4 4h16v16H4z M4 9h16 M9 4v5 M15 4v5"/></symbol>
     <symbol id="i-quote" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z M15 3v4h4 M9 12h7 M9 16h7"/></symbol>
+    <symbol id="i-draft" viewBox="0 0 24 24"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z M12 11v5 M9.5 13.5h5"/></symbol>
     <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7 M3 4v5h5 M12 7v5l3 3"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 3.9V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 21 10h.1a2 2 0 1 1 0 4H21a1.7 1.7 0 0 0-1.6 1z"/></symbol>
     <symbol id="i-return" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5 M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
@@ -48,6 +49,7 @@
         <button data-tab="home" class="active"><svg class="ico"><use href="#i-home"/></svg><span>Home</span></button>
         <button data-tab="ship"><svg class="ico"><use href="#i-ship"/></svg><span>New shipment</span></button>
         <button data-tab="pack"><svg class="ico"><use href="#i-pack"/></svg><span>Packing</span></button>
+        <button data-tab="drafts"><svg class="ico"><use href="#i-draft"/></svg><span>Drafts</span><em id="draftCount" class="count hidden"></em></button>
         <button data-tab="quotes"><svg class="ico"><use href="#i-quote"/></svg><span>Quotes</span><em id="quoteCount" class="count hidden"></em></button>
         <button data-tab="history"><svg class="ico"><use href="#i-history"/></svg><span>History</span></button>
         <button data-tab="settings"><svg class="ico"><use href="#i-settings"/></svg><span>Settings</span></button>
@@ -76,6 +78,10 @@
             <button class="action" data-go="history"><svg class="ico"><use href="#i-search"/></svg><strong>Find a shipment</strong><span>Tracking, labels, reprints</span></button>
           </div>
           <div class="stats" id="stats"></div>
+          <div class="card hidden" id="homeDraftsCard">
+            <div class="card-head"><h2>Unfinished drafts</h2><button class="btn ghost small" data-go="drafts">View all</button></div>
+            <div id="homeDrafts"></div>
+          </div>
           <div class="card">
             <div class="card-head"><h2>Recent shipments</h2><button class="btn ghost small" data-go="history">View all</button></div>
             <div id="recentList"></div>
@@ -160,6 +166,7 @@
             <aside class="summary card" id="shipSummary">
               <h2>Summary</h2>
               <dl id="summaryList"></dl>
+              <div id="draftStatus" class="muted small draft-status"></div>
               <div class="verify hidden" id="verifyBox">
                 <h3>Before buying</h3>
                 <label class="check"><input type="checkbox" id="vWeight"> Every package was weighed on the scale</label>
@@ -203,6 +210,11 @@
         </section>
 
         <!-- ============ QUOTES ============ -->
+        <section id="tab-drafts" class="tab hidden">
+          <p class="muted">Unfinished shipments and return labels are saved here automatically as you type, when you sign out and when you close the page. A draft is removed when its label is bought, it is kept as a quote, or you clear it.</p>
+          <div class="card"><div id="draftsList"></div></div>
+        </section>
+
         <section id="tab-quotes" class="tab hidden">
           <div class="card"><div id="quotesList"></div></div>
         </section>

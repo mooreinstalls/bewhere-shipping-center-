@@ -61,7 +61,7 @@ async function busy(btn, fn) {
 // ======================= state =======================
 const ADDRESS_FIELDS = ['name', 'company', 'street1', 'street2', 'city', 'state', 'zip', 'country', 'phone', 'email'];
 let cfg = null;
-const ship = { kind: 'outbound', files: [], items: [], packages: [], mode: 'auto', shipment: null, selectedRate: null };
+const ship = { kind: 'outbound', files: [], items: [], packages: [], mode: 'auto', shipment: null, selectedRate: null, draftId: null, finished: false };
 const calc = { qty: {}, mode: 'auto', packages: [] };
 
 // ======================= login =======================
@@ -79,7 +79,10 @@ $('#loginForm').addEventListener('submit', async (e) => {
     await start();
   } catch (err) { $('#loginError').textContent = err.message; }
 });
-$('#logoutBtn').addEventListener('click', async () => { await api('POST', '/api/logout'); location.reload(); });
+$('#logoutBtn').addEventListener('click', async () => {
+  try { await saveDraftNow(); } catch { /* still sign out */ }
+  await api('POST', '/api/logout'); location.reload();
+});
 
 async function start() {
   const me = await fetch('/api/me', { credentials: 'same-origin' }).then((r) => r.json());
@@ -125,11 +128,12 @@ function renderMode() {
 }
 
 // ======================= tabs =======================
-const TITLES = { home: 'Home', ship: 'New shipment', pack: 'Packing calculator', quotes: 'Saved quotes', history: 'Shipment history', settings: 'Settings' };
+const TITLES = { home: 'Home', ship: 'New shipment', pack: 'Packing calculator', drafts: 'Drafts', quotes: 'Saved quotes', history: 'Shipment history', settings: 'Settings' };
 $$('.nav button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 $$('[data-go]').forEach((b) => b.addEventListener('click', () => {
   const go = b.dataset.go;
   if (go === 'return' || go === 'ship') {
+    if (ship.finished) resetShip();
     ship.kind = go === 'return' ? 'return' : 'outbound';
     setSegment($('#kindSeg'), 'kind', ship.kind);
     renderRecipientTitle(); renderFromSummary(); renderSummary();
@@ -142,6 +146,7 @@ function showTab(name) {
   $('#pageTitle').textContent = name === 'ship' && ship.kind === 'return' ? 'Return label' : TITLES[name];
   if (name === 'home') loadHome();
   if (name === 'quotes') loadQuotes();
+  if (name === 'drafts') loadDrafts();
   if (name === 'history') loadHistory();
   if (name === 'settings') renderSettings();
   window.scrollTo(0, 0);
@@ -236,10 +241,15 @@ $('#extractBtn').addEventListener('click', (e) => busy(e.target, async () => {
 }));
 
 $('#clearBtn').addEventListener('click', () => {
-  if (!confirm('Clear this order and start over?')) return;
+  if (!confirm('Clear this order and start over? Its draft is deleted too.')) return;
+  discardDraft();
   resetShip();
 });
 function resetShip() {
+  loadingDraft = true;
+  draftGen++;
+  ship.draftId = null;
+  ship.finished = false;
   $('#orderText').value = '';
   ship.files = [];
   renderFiles();
@@ -252,6 +262,8 @@ function resetShip() {
   clear($('#extractMsgs')); clear($('#validateMsgs')); clear($('#packMsgs'));
   resetRates();
   $('#labelCard').classList.add('hidden');
+  loadingDraft = false;
+  setDraftStatus('');
 }
 
 function fillRecipient(r = {}, missing = [], unverified = []) {
@@ -508,6 +520,8 @@ $('#buyBtn').addEventListener('click', (e) => busy(e.target, async () => {
     if (!confirm(err.message)) { showShipmentRates(err.data.shipment); return; }
     s = await api('POST', `/api/shipments/${ship.shipment.id}/buy`, { rate_id: err.data.rate_id, verification, accept_new_price: true });
   }
+  ship.finished = true;
+  discardDraft();
   showLabel(s);
   cfg = await api('GET', '/api/config');
 }));
@@ -515,6 +529,7 @@ $('#buyBtn').addEventListener('click', (e) => busy(e.target, async () => {
 $('#saveQuoteBtn').addEventListener('click', () => {
   if (!ship.shipment) return;
   toast(`Kept as quote #${ship.shipment.id} — find it under Quotes.`);
+  discardDraft();
   resetShip();
 });
 
@@ -605,6 +620,8 @@ async function loadQuotes() {
 }
 
 async function openQuote(s) {
+  await saveDraftNow().catch(() => {});
+  resetShip();
   ship.kind = s.kind;
   setSegment($('#kindSeg'), 'kind', s.kind);
   renderRecipientTitle(); renderFromSummary();
@@ -841,6 +858,7 @@ start().catch((e) => { console.error(e); showLogin(); });
 
 // ======================= SUMMARY (ship screen) =======================
 function renderSummary(purchased) {
+  scheduleDraftSave();
   const r = readRecipient();
   const dl = clear($('#summaryList'));
   const add = (k, ...v) => dl.append(el('dt', {}, k), el('dd', {}, ...v));
@@ -884,6 +902,10 @@ async function loadHome() {
   const spend = bought.filter((s) => s.created_at >= startMonth.getTime() && !s.test_mode).reduce((t, s) => t + Number(s.amount || 0), 0);
   const stat = (n, label) => el('div', { class: 'stat' }, el('b', {}, n), el('span', {}, label));
   clear($('#stats')).append(stat(today, 'Labels today'), stat(week, 'Labels last 7 days'), stat(quotes.length, 'Open quotes'), stat(money(spend), 'Postage this month'));
+  const drafts = await refreshDraftCount();
+  const dbox = clear($('#homeDrafts'));
+  $('#homeDraftsCard').classList.toggle('hidden', !drafts.length);
+  for (const d of drafts.slice(0, 3)) dbox.append(draftItem(d, { compact: true }));
   const box = clear($('#recentList'));
   const recent = list.filter((s) => s.status === 'purchased' || s.status === 'voided').slice(0, 6);
   if (!recent.length) { box.append(el('div', { class: 'empty' }, 'No shipments yet. Start with “New shipment”.')); return; }
@@ -894,4 +916,160 @@ async function loadHome() {
         el('span', { class: 'muted small' }, fmtDate(s.created_at))),
       el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · ${s.carrier || ''} ${s.service || ''}${s.tracking_number ? ' · ' + s.tracking_number : ''}${s.test_mode ? ' · TEST' : ''}`)));
   }
+}
+
+// ======================= DRAFTS (auto-save) =======================
+// Everything typed on the New shipment / Return screen is saved to the server
+// a moment after each change, on sign-out and when the page is closed, so it
+// can be picked up again from Drafts — on any computer, by any staff member.
+let draftTimer = null;
+let loadingDraft = false;
+let draftSaving = Promise.resolve();
+let draftDirty = false;
+let draftGen = 0; // bumps when the screen is cleared, so late saves don't re-attach
+
+function draftSnapshot() {
+  return {
+    kind: ship.kind,
+    order_text: $('#orderText').value,
+    order_number: $('#orderNumber').value.trim(),
+    recipient: readRecipient(),
+    items: ship.items.map((i) => ({ device: i.device || '', quantity: i.quantity ?? '', product_text: i.product_text })),
+    packages: ship.packages,
+    mode: ship.mode,
+  };
+}
+function draftHasContent(d) {
+  return !!(d.order_text.trim() || d.order_number || Object.values(d.recipient).some(Boolean)
+    || d.items.some((i) => i.device || i.quantity) || d.packages.length);
+}
+function setDraftStatus(text) {
+  const n = $('#draftStatus');
+  if (n) n.textContent = text;
+}
+function scheduleDraftSave() {
+  if (loadingDraft || ship.finished || !cfg) return;
+  draftDirty = true;
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => saveDraftNow().catch(() => {}), 1500);
+}
+function saveDraftNow({ keepalive = false } = {}) {
+  clearTimeout(draftTimer);
+  if (!draftDirty || ship.finished) return draftSaving;
+  const d = draftSnapshot();
+  if (!draftHasContent(d)) { draftDirty = false; return draftSaving; }
+  draftDirty = false;
+  if (keepalive) {
+    // Page is closing: fire-and-forget request the browser finishes for us.
+    fetch(ship.draftId ? `/api/drafts/${ship.draftId}` : '/api/drafts', {
+      method: ship.draftId ? 'PUT' : 'POST', keepalive: true, credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d),
+    }).catch(() => {});
+    return draftSaving;
+  }
+  const gen = draftGen;
+  draftSaving = draftSaving.then(async () => {
+    if (gen !== draftGen) return;
+    setDraftStatus('Saving draft…');
+    try {
+      let r;
+      try {
+        r = ship.draftId ? await api('PUT', `/api/drafts/${ship.draftId}`, d) : await api('POST', '/api/drafts', d);
+      } catch (e) {
+        if (e.status !== 404) throw e;
+        r = await api('POST', '/api/drafts', d); // someone deleted it: save a fresh one
+      }
+      if (gen !== draftGen || ship.finished) {
+        if (r.id !== ship.draftId) await api('DELETE', `/api/drafts/${r.id}`).catch(() => {});
+        return;
+      }
+      ship.draftId = r.id;
+      setDraftStatus(`Draft saved ${new Date(r.updated_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
+      refreshDraftCount();
+    } catch (e) {
+      draftDirty = true;
+      setDraftStatus(`Draft NOT saved: ${e.message}`);
+      throw e;
+    }
+  });
+  return draftSaving;
+}
+function discardDraft() {
+  clearTimeout(draftTimer);
+  draftDirty = false;
+  draftGen++;
+  const id = ship.draftId;
+  ship.draftId = null;
+  draftSaving = draftSaving.catch(() => {}).then(async () => {
+    if (id) await api('DELETE', `/api/drafts/${id}`).catch(() => {});
+    refreshDraftCount();
+  });
+  setDraftStatus('');
+}
+$('#tab-ship').addEventListener('input', scheduleDraftSave);
+$('#tab-ship').addEventListener('change', scheduleDraftSave);
+window.addEventListener('pagehide', () => saveDraftNow({ keepalive: true }));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveDraftNow({ keepalive: true }); });
+
+async function refreshDraftCount() {
+  try {
+    const list = await api('GET', '/api/drafts');
+    const c = $('#draftCount');
+    c.textContent = list.length;
+    c.classList.toggle('hidden', !list.length);
+    return list;
+  } catch { return []; }
+}
+
+function draftLine(d) {
+  const x = d.data;
+  const items = (x.items || []).filter((i) => i.device && Number(i.quantity) > 0).map((i) => `${i.quantity} × ${i.device}`).join(', ');
+  const place = [x.recipient?.city, x.recipient?.state].filter(Boolean).join(', ');
+  return [place, items, x.packages?.length ? `${x.packages.length} pkg` : '', x.order_number ? `order ${x.order_number}` : ''].filter(Boolean).join(' · ') || 'Nothing filled in yet';
+}
+function draftItem(d, { compact = false } = {}) {
+  return el('div', { class: 'list-item' },
+    el('div', { class: 'top' }, el('strong', {}, d.title || 'Untitled'),
+      el('span', { class: 'muted small' }, `${fmtDate(d.updated_at)}${d.updated_by ? ' · ' + d.updated_by : ''}`)),
+    el('div', { class: 'muted small' }, draftLine(d)),
+    el('div', { class: 'row wrap' },
+      el('button', { class: 'primary', onclick: (e) => busy(e.target, () => openDraft(d.id)) }, 'Continue'),
+      compact ? null : el('button', { class: 'danger', onclick: async () => {
+        if (!confirm('Delete this draft?')) return;
+        await api('DELETE', `/api/drafts/${d.id}`);
+        if (ship.draftId === d.id) ship.draftId = null;
+        loadDrafts();
+      } }, 'Delete')));
+}
+async function loadDrafts() {
+  const box = clear($('#draftsList'));
+  await saveDraftNow().catch(() => {});
+  const list = await refreshDraftCount();
+  if (!list.length) { box.append(el('div', { class: 'empty' }, 'No drafts. Unfinished shipments are saved here automatically while you type.')); return; }
+  for (const d of list) box.append(draftItem(d));
+}
+async function openDraft(id) {
+  if (ship.draftId !== id) await saveDraftNow().catch(() => {});
+  const list = await api('GET', '/api/drafts');
+  const d = list.find((x) => x.id === id);
+  if (!d) { toast('That draft is gone (finished or deleted).'); return loadDrafts(); }
+  resetShip();
+  loadingDraft = true;
+  const x = d.data;
+  ship.draftId = d.id;
+  ship.kind = x.kind || 'outbound';
+  setSegment($('#kindSeg'), 'kind', ship.kind);
+  ship.mode = x.mode || 'auto';
+  setSegment($('#shipModeSeg'), 'mode', ship.mode);
+  $('#orderText').value = x.order_text || '';
+  fillRecipient(x.recipient || {});
+  $('#orderNumber').value = x.order_number || '';
+  ship.items = x.items?.length ? x.items : [{ device: '', quantity: '' }];
+  ship.packages = x.packages || [];
+  renderRecipientTitle(); renderFromSummary();
+  renderItems(); renderShipPackages();
+  loadingDraft = false;
+  setDraftStatus(`Draft from ${fmtDate(d.updated_at)}`);
+  showTab('ship');
+  toast('Draft opened. Uploaded files are not kept in drafts; everything typed is.');
 }

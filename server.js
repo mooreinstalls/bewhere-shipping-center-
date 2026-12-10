@@ -537,6 +537,48 @@ app.delete('/api/shipments/:id', wrap((req, res) => {
   res.json({ ok: true });
 }));
 
+// ---------- drafts (auto-saved, unfinished shipments) ----------
+const draftRow = (r) => r && { ...r, data: JSON.parse(r.data) };
+const draftTitle = (d) => {
+  const r = d.recipient || {};
+  const who = r.name || r.company || (d.order_number ? `Order ${d.order_number}` : 'No name yet');
+  return `${d.kind === 'return' ? 'Return · ' : ''}${who}`.slice(0, 120);
+};
+function cleanDraft(b) {
+  const d = b && typeof b === 'object' ? b : {};
+  return {
+    kind: d.kind === 'return' ? 'return' : 'outbound',
+    order_text: String(d.order_text || '').slice(0, 50000),
+    order_number: String(d.order_number || '').slice(0, 200),
+    recipient: d.recipient && typeof d.recipient === 'object' ? d.recipient : {},
+    items: Array.isArray(d.items) ? d.items.slice(0, 50) : [],
+    packages: Array.isArray(d.packages) ? d.packages.slice(0, 50) : [],
+    mode: String(d.mode || 'auto'),
+    shipment_id: Number.isInteger(d.shipment_id) ? d.shipment_id : null,
+  };
+}
+app.get('/api/drafts', wrap((_req, res) => {
+  res.json(db.prepare('SELECT * FROM drafts ORDER BY updated_at DESC LIMIT 200').all().map(draftRow));
+}));
+app.post('/api/drafts', wrap((req, res) => {
+  const d = cleanDraft(req.body); const now = Date.now();
+  const r = db.prepare('INSERT INTO drafts(created_at,updated_at,created_by,updated_by,title,data) VALUES(?,?,?,?,?,?)')
+    .run(now, now, req.user.username, req.user.username, draftTitle(d), JSON.stringify(d));
+  res.json(draftRow(db.prepare('SELECT * FROM drafts WHERE id=?').get(Number(r.lastInsertRowid))));
+}));
+app.put('/api/drafts/:id', wrap((req, res) => {
+  const id = Number(req.params.id);
+  const d = cleanDraft(req.body);
+  const r = db.prepare('UPDATE drafts SET updated_at=?, updated_by=?, title=?, data=? WHERE id=?')
+    .run(Date.now(), req.user.username, draftTitle(d), JSON.stringify(d), id);
+  if (!r.changes) throw Object.assign(new Error('Draft not found (it may have been finished or deleted).'), { status: 404 });
+  res.json(draftRow(db.prepare('SELECT * FROM drafts WHERE id=?').get(id)));
+}));
+app.delete('/api/drafts/:id', wrap((req, res) => {
+  db.prepare('DELETE FROM drafts WHERE id=?').run(Number(req.params.id));
+  res.json({ ok: true });
+}));
+
 app.get('/api/shipments.csv', wrap((_req, res) => {
   const rows = searchShipments({ limit: 500 });
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;

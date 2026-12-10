@@ -69,6 +69,14 @@ CREATE TABLE IF NOT EXISTS shipments (
   related_shipment_id INTEGER, notes TEXT,
   verification TEXT, created_by TEXT
 );
+-- Unfinished New shipment / Return label screens, saved automatically so
+-- work survives sign-out, a closed tab or a different computer.
+CREATE TABLE IF NOT EXISTS drafts (
+  id INTEGER PRIMARY KEY,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  created_by TEXT, updated_by TEXT,
+  title TEXT, data TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_ship_status ON shipments(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_ship_tracking ON shipments(tracking_number);
 `);
