@@ -21,3 +21,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-09 | 11:05 PM | Customers address book (auto-saved on purchase, add/edit/delete, pick on Ship screen) |
 | 2026-12-09 | 11:05 PM | Ship-from choice per shipment: BeWhere default, Douglassville, or any other address |
 | 2026-12-09 | 11:08 PM | Changing device quantities re-picks box sizes and weights automatically |
+| 2026-12-09 | 11:11 PM | Home dashboard boxes for In transit and Delayed (click to open History filtered) |

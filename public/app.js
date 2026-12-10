@@ -714,18 +714,27 @@ async function openQuote(s) {
 
 // ======================= HISTORY =======================
 let historyTimer;
-let historyDelayedOnly = false;
-$('#delayedFilter').addEventListener('click', () => { historyDelayedOnly = !historyDelayedOnly; loadHistory(); });
+let historyFilter = 'all'; // all | transit | delayed
+$('#delayedFilter').addEventListener('click', () => { historyFilter = historyFilter === 'delayed' ? 'all' : 'delayed'; loadHistory(); });
+$('#transitFilter').addEventListener('click', () => { historyFilter = historyFilter === 'transit' ? 'all' : 'transit'; loadHistory(); });
+// On the way = bought, not delivered/returned, not delayed (delayed has its own count).
+const isDelayed = (s) => s.status === 'purchased' && ['delayed', 'problem'].includes(s.delivery?.state);
+const isInTransit = (s) => s.status === 'purchased' && ['on_schedule', 'unknown'].includes(s.delivery?.state);
+function openHistory(filter) { historyFilter = filter; $('#historySearch').value = ''; showTab('history'); }
 $('#historySearch').addEventListener('input', () => { clearTimeout(historyTimer); historyTimer = setTimeout(loadHistory, 300); });
 async function loadHistory() {
   const q = $('#historySearch').value.trim();
   let list = (await api('GET', `/api/shipments?q=${encodeURIComponent(q)}`)).filter((s) => s.status !== 'quote');
-  const delayed = list.filter((s) => ['delayed', 'problem'].includes(s.delivery?.state));
+  const delayed = list.filter(isDelayed);
+  const transit = list.filter(isInTransit);
   const fb = $('#delayedFilter');
-  fb.textContent = `Delayed only (${delayed.length})`;
-  fb.classList.toggle('hidden', !delayed.length && !historyDelayedOnly);
-  fb.classList.toggle('active', historyDelayedOnly);
-  if (historyDelayedOnly) list = delayed;
+  fb.textContent = `Delayed (${delayed.length})`;
+  fb.classList.toggle('active', historyFilter === 'delayed');
+  const tb = $('#transitFilter');
+  tb.textContent = `In transit (${transit.length})`;
+  tb.classList.toggle('active', historyFilter === 'transit');
+  if (historyFilter === 'delayed') list = delayed;
+  if (historyFilter === 'transit') list = transit;
   const box = clear($('#historyList'));
   if (!list.length) { box.append(el('div', { class: 'empty' }, q ? 'Nothing matches that search.' : 'No shipments yet. Labels you buy show up here.')); return; }
   for (const s of list) {
@@ -1014,8 +1023,13 @@ async function loadHome() {
   const week = bought.filter((s) => now - s.created_at < 7 * 86400_000).length;
   const spend = bought.filter((s) => s.created_at >= startMonth.getTime() && !s.test_mode).reduce((t, s) => t + Number(s.amount || 0), 0);
   const stat = (n, label) => el('div', { class: 'stat' }, el('b', {}, n), el('span', {}, label));
-  const late = bought.filter((s) => ['delayed', 'problem'].includes(s.delivery?.state));
-  clear($('#stats')).append(stat(today, 'Labels today'), stat(week, 'Labels last 7 days'), stat(quotes.length, 'Open quotes'), stat(money(spend), 'Postage this month'));
+  const late = bought.filter(isDelayed);
+  const moving = bought.filter(isInTransit);
+  const linkStat = (n, label, cls, filter) => el('button', { class: `stat link-stat ${cls}`, onclick: () => openHistory(filter) }, el('b', {}, n), el('span', {}, label));
+  clear($('#stats')).append(
+    linkStat(moving.length, 'In transit', 'transit', 'transit'),
+    linkStat(late.length, 'Delayed', late.length ? 'alert' : '', 'delayed'),
+    stat(today, 'Labels today'), stat(week, 'Labels last 7 days'), stat(quotes.length, 'Open quotes'), stat(money(spend), 'Postage this month'));
   const lbox = clear($('#homeDelayed'));
   $('#homeDelayedCard').classList.toggle('hidden', !late.length);
   for (const s of late.slice(0, 5)) {
