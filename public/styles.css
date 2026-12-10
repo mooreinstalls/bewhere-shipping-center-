@@ -279,3 +279,4 @@ td .btn, td button { min-height: 34px; padding: 5px 12px; font-size: 13px; }
 
 @media print { .sidebar, .pagehead, .mode-banner { display: none; } }
 .draft-status { margin: -4px 0 10px; }
+#deleteShipBtn { margin-top: 12px; }

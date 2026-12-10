@@ -240,11 +240,19 @@ $('#extractBtn').addEventListener('click', (e) => busy(e.target, async () => {
   if (ship.items.some((i) => i.device && i.quantity)) await suggestShipPackages();
 }));
 
-$('#clearBtn').addEventListener('click', () => {
-  if (!confirm('Clear this order and start over? Its draft is deleted too.')) return;
+// Delete the shipment being worked on: its draft and any unpaid quote.
+// A bought label is never deleted here (void it under History instead).
+async function deleteInProgress() {
+  const quote = ship.shipment && ship.shipment.status === 'quote' && !ship.finished ? ship.shipment : null;
+  if (!confirm(`Delete this ${ship.kind === 'return' ? 'return label' : 'shipment'} in progress?${quote ? ' Its unpaid quote is deleted too.' : ''} This cannot be undone.`)) return;
   discardDraft();
+  if (quote) await api('DELETE', `/api/shipments/${quote.id}`).catch(() => {});
   resetShip();
-});
+  setQuoteCount(Number($('#quoteCount').textContent || 0) - (quote ? 1 : 0));
+  toast('Deleted.');
+}
+$('#clearBtn').addEventListener('click', deleteInProgress);
+$('#deleteShipBtn').addEventListener('click', deleteInProgress);
 function resetShip() {
   loadingDraft = true;
   draftGen++;
@@ -668,7 +676,13 @@ async function loadHistory() {
           if (!confirm('Void this label and request a refund? Only do this if it has not been used.')) return;
           await api('POST', `/api/shipments/${s.id}/void`);
           loadHistory();
-        }) }, 'Void')) : null));
+        }) }, 'Void'))
+      : s.status === 'error' ? el('div', { class: 'row wrap' },
+        el('button', { class: 'danger', onclick: async () => {
+          if (!confirm('Delete this failed label attempt from history?')) return;
+          await api('DELETE', `/api/shipments/${s.id}`);
+          loadHistory();
+        } }, 'Delete')) : null));
   }
 }
 
@@ -1034,20 +1048,31 @@ function draftItem(d, { compact = false } = {}) {
     el('div', { class: 'muted small' }, draftLine(d)),
     el('div', { class: 'row wrap' },
       el('button', { class: 'primary', onclick: (e) => busy(e.target, () => openDraft(d.id)) }, 'Continue'),
-      compact ? null : el('button', { class: 'danger', onclick: async () => {
-        if (!confirm('Delete this draft?')) return;
-        await api('DELETE', `/api/drafts/${d.id}`);
-        if (ship.draftId === d.id) ship.draftId = null;
-        loadDrafts();
+      el('button', { class: 'danger', onclick: async () => {
+        if (!confirm(`Delete the draft “${d.title || 'Untitled'}”?`)) return;
+        await deleteDraftById(d.id);
+        if (compact) loadHome(); else loadDrafts();
       } }, 'Delete')));
+}
+async function deleteDraftById(id) {
+  if (ship.draftId === id) { discardDraft(); resetShip(); } // it was open: clear the screen too
+  else await api('DELETE', `/api/drafts/${id}`);
+  await refreshDraftCount();
 }
 async function loadDrafts() {
   const box = clear($('#draftsList'));
   await saveDraftNow().catch(() => {});
   const list = await refreshDraftCount();
+  $('#deleteAllDraftsBtn').classList.toggle('hidden', list.length < 2);
   if (!list.length) { box.append(el('div', { class: 'empty' }, 'No drafts. Unfinished shipments are saved here automatically while you type.')); return; }
   for (const d of list) box.append(draftItem(d));
 }
+$('#deleteAllDraftsBtn').addEventListener('click', (e) => busy(e.target, async () => {
+  const list = await api('GET', '/api/drafts');
+  if (!confirm(`Delete all ${list.length} drafts? This cannot be undone.`)) return;
+  for (const d of list) await deleteDraftById(d.id);
+  loadDrafts();
+}));
 async function openDraft(id) {
   if (ship.draftId !== id) await saveDraftNow().catch(() => {});
   const list = await api('GET', '/api/drafts');

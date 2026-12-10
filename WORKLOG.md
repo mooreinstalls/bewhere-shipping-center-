@@ -13,3 +13,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-09 | 10:34 PM | Allow Shippo's own UPS/FedEx accounts for rates |
 | 2026-12-09 | 10:38 PM | Drafts folder (auto-save); retry when UPS/FedEx are busy |
 | 2026-12-09 | 10:40 PM | Added this work log |
+| 2026-12-09 | 10:47 PM | Delete buttons: shipment in progress, each draft (Home and Drafts), all drafts, failed label attempts |

@@ -108,7 +108,7 @@
                 <div id="fileList" class="files"></div>
                 <div class="row wrap">
                   <button id="extractBtn" class="btn primary">Read order</button>
-                  <button id="clearBtn" class="btn ghost">Start over</button>
+                  <button id="clearBtn" class="btn ghost">Delete &amp; start over</button>
                 </div>
                 <div id="extractMsgs"></div>
               </div>
@@ -178,6 +178,7 @@
                 <button id="buyBtn" class="btn primary block big">Buy label</button>
                 <button id="saveQuoteBtn" class="btn ghost block">Save as quote for later</button>
               </div>
+              <button id="deleteShipBtn" class="btn danger block small">Delete this shipment</button>
             </aside>
           </div>
         </section>
@@ -212,7 +213,10 @@
         <!-- ============ QUOTES ============ -->
         <section id="tab-drafts" class="tab hidden">
           <p class="muted">Unfinished shipments and return labels are saved here automatically as you type, when you sign out and when you close the page. A draft is removed when its label is bought, it is kept as a quote, or you clear it.</p>
-          <div class="card"><div id="draftsList"></div></div>
+          <div class="card">
+            <div class="card-head"><h2>Saved drafts</h2><button id="deleteAllDraftsBtn" class="btn danger small hidden">Delete all drafts</button></div>
+            <div id="draftsList"></div>
+          </div>
         </section>
 
         <section id="tab-quotes" class="tab hidden">
