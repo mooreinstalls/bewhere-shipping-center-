@@ -6,12 +6,12 @@ import { hashPassword } from '../src/password.js';
 
 const muted = new Writable({ write(_c, _e, cb) { cb(); } });
 const rl = readline.createInterface({ input: process.stdin, output: muted, terminal: true });
-process.stdout.write('New password (min 12 characters): ');
+process.stdout.write('New password (min 5 characters): ');
 rl.question('', (pw) => {
   rl.close();
   process.stdout.write('\n');
-  if (!pw || pw.length < 12) {
-    console.error('Password must be at least 12 characters.');
+  if (!pw || pw.length < 5) {
+    console.error('Password must be at least 5 characters.');
     process.exit(1);
   }
   console.log('\nADMIN_PASSWORD_HASH=' + hashPassword(pw));

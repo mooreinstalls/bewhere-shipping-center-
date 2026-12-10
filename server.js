@@ -54,7 +54,7 @@ app.post('/api/setup/hash', (req, res) => {
   if (process.env.ADMIN_PASSWORD_HASH) return res.status(403).json({ error: 'An admin password is already configured.' });
   if (++setupCalls > 10) return res.status(429).json({ error: 'Too many requests. Wait a minute.' });
   const pw = req.body?.password;
-  if (typeof pw !== 'string' || pw.length < 12) return res.status(400).json({ error: 'Use at least 12 characters.' });
+  if (typeof pw !== 'string' || pw.length < 5) return res.status(400).json({ error: 'Use at least 5 characters.' });
   res.set('Cache-Control', 'no-store').json({ hash: hashPassword(pw) });
 });
 app.post('/api/logout', logoutHandler);
@@ -270,7 +270,7 @@ app.get('/api/users', requireAdmin, (_req, res) => {
   });
 });
 function checkPassword(pw) {
-  if (typeof pw !== 'string' || pw.length < 12) throw bad('Password must be at least 12 characters.');
+  if (typeof pw !== 'string' || pw.length < 5) throw bad('Password must be at least 5 characters.');
   return pw;
 }
 app.post('/api/users', requireAdmin, wrap((req, res) => {

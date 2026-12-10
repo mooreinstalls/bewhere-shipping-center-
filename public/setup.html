@@ -12,8 +12,8 @@
     <form id="f" class="card login-card" autocomplete="off">
       <h1>Admin password</h1>
       <p class="small muted">Choose the password for the admin login. This page turns it into a scrambled value (hash) to paste into Render. The password itself is not saved anywhere.</p>
-      <label>Password (12+ characters) <input id="p1" type="password" autocomplete="new-password" required minlength="12"></label>
-      <label>Repeat password <input id="p2" type="password" autocomplete="new-password" required minlength="12"></label>
+      <label>Password (5+ characters) <input id="p1" type="password" autocomplete="new-password" required minlength="5"></label>
+      <label>Repeat password <input id="p2" type="password" autocomplete="new-password" required minlength="5"></label>
       <button class="primary" type="submit">Create hash</button>
       <p id="err" class="error" role="alert"></p>
       <div id="out" class="hidden">

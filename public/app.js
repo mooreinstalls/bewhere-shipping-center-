@@ -849,13 +849,13 @@ async function renderUsers() {
     return el('tr', {}, el('td', {}, u.username), el('td', {}, role),
       el('td', {}, el('button', { onclick: async () => { await api('PUT', `/api/users/${u.id}`, { active: !u.active }); renderUsers(); } }, u.active ? 'Disable' : 'Enable')),
       el('td', {}, el('button', { onclick: async () => {
-        const pw = prompt(`New password for ${u.username} (min 12 characters):`);
+        const pw = prompt(`New password for ${u.username} (min 5 characters):`);
         if (pw) { try { await api('PUT', `/api/users/${u.id}`, { password: pw }); toast('Password changed'); } catch (e) { toast(e.message); } }
       } }, 'Reset password')),
       el('td', {}, el('button', { class: 'x', onclick: async () => { if (confirm(`Delete ${u.username}?`)) { await api('DELETE', `/api/users/${u.id}`); renderUsers(); } } }, '×')));
   });
   const nu = el('input', { placeholder: 'username', autocapitalize: 'none' });
-  const np = el('input', { type: 'password', placeholder: 'password (12+)', autocomplete: 'new-password' });
+  const np = el('input', { type: 'password', placeholder: 'password (5+)', autocomplete: 'new-password' });
   const nr = el('select', {}, el('option', { value: 'shipper' }, 'Shipper'), el('option', { value: 'admin' }, 'Admin'));
   const add = el('tr', {}, el('td', {}, nu), el('td', {}, nr), el('td', { colspan: 2 }, np),
     el('td', {}, el('button', { onclick: (e) => busy(e.target, async () => {
