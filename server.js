@@ -537,6 +537,33 @@ app.delete('/api/shipments/:id', wrap((req, res) => {
   res.json({ ok: true });
 }));
 
+// ---------- label download, named "<order #> - label" ----------
+// Shippo's label links are on another site, where a browser ignores our file
+// name, so the server fetches the label and hands it over as a named download.
+const LABEL_EXT = { PDF: 'pdf', PDF_4x6: 'pdf', PDF_4X6: 'pdf', PDF_A4: 'pdf', ZPLII: 'zpl', PNG: 'png' };
+function labelFileBase(s) {
+  const r = s.recipient || {};
+  const base = String(s.order_number || r.company || r.name || `shipment ${s.id}`)
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 80);
+  return `${base} - ${s.kind === 'return' ? 'return label' : 'label'}`;
+}
+app.get('/api/shipments/:id/label', wrap(async (req, res) => {
+  const s = getShipment(Number(req.params.id));
+  if (!s) throw Object.assign(new Error('Not found'), { status: 404 });
+  const urls = s.selected_rate?.label_urls?.length ? s.selected_rate.label_urls : [s.label_url].filter(Boolean);
+  const i = Math.max(0, Math.min(urls.length - 1, Number(req.query.i) || 0));
+  if (!urls.length) throw bad('This shipment has no label.');
+  const url = new URL(urls[i]);
+  if (url.protocol !== 'https:' || !/(^|\.)(goshippo\.com|amazonaws\.com)$/i.test(url.hostname)) throw bad('Unexpected label location.');
+  const r = await fetch(url, { redirect: 'follow' });
+  if (!r.ok) throw Object.assign(new Error(`Could not fetch the label from Shippo (${r.status}).`), { status: 502 });
+  const type = r.headers.get('content-type') || 'application/octet-stream';
+  const ext = LABEL_EXT[s.label_file_type] || (type.includes('pdf') ? 'pdf' : type.includes('png') ? 'png' : 'zpl');
+  const part = urls.length > 1 ? ` ${i + 1} of ${urls.length}` : '';
+  res.attachment(`${labelFileBase(s)}${part}.${ext}`);
+  res.type(type).set('Cache-Control', 'private, no-store').send(Buffer.from(await r.arrayBuffer()));
+}));
+
 // ---------- drafts (auto-saved, unfinished shipments) ----------
 const draftRow = (r) => r && { ...r, data: JSON.parse(r.data) };
 const draftTitle = (d) => {

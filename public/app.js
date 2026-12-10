@@ -543,8 +543,11 @@ $('#saveQuoteBtn').addEventListener('click', () => {
 
 function labelLinks(s) {
   const urls = s.selected_rate?.label_urls?.length ? s.selected_rate.label_urls : [s.label_url].filter(Boolean);
-  return urls.map((u, i) => el('a', { class: 'button', href: u, target: '_blank', rel: 'noopener' },
-    urls.length > 1 ? `Print label ${i + 1}/${urls.length}` : 'Open label to print'));
+  const n = urls.length > 1 ? (i) => ` ${i + 1}/${urls.length}` : () => '';
+  return urls.flatMap((u, i) => [
+    el('a', { class: 'button', href: u, target: '_blank', rel: 'noopener' }, `Open label to print${n(i)}`),
+    el('a', { class: 'button', href: `/api/shipments/${s.id}/label?i=${i}`, download: '' }, `Download label${n(i)}`),
+  ]);
 }
 
 function showLabel(s) {
