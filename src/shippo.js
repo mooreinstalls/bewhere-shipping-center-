@@ -68,11 +68,11 @@ export async function listCarrierAccounts() {
       let blocked = null;
       if (excluded.has(a.object_id) || excluded.has(a.account_id)) blocked = 'Excluded by SHIPPO_EXCLUDED_ACCOUNTS';
       else if (looksLikeInXpress(a)) blocked = 'InXpress account — excluded';
-      else if (a.is_shippo_account) blocked = 'Shippo-managed account — not your own UPS/FedEx account';
       else if (a.active === false) blocked = 'Inactive in Shippo';
       return {
         object_id: a.object_id, carrier: a.carrier, account_id: a.account_id,
         nickname: a.parameters?.account_nickname || '', test: a.test,
+        shippo_managed: !!a.is_shippo_account,
         blocked, selected: !blocked && selected.has(a.object_id),
       };
     });
@@ -83,7 +83,7 @@ export async function usableAccountIds() {
   const accts = await listCarrierAccounts();
   const ids = accts.filter((a) => a.selected).map((a) => a.object_id);
   if (!ids.length) {
-    throw new ShippoError('No UPS/FedEx account is selected. Open Settings → Carrier accounts and tick your own UPS and FedEx accounts.', 400);
+    throw new ShippoError('No UPS/FedEx account is selected. Open Settings → Carrier accounts and tick the UPS/FedEx accounts to use.', 400);
   }
   return ids;
 }

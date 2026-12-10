@@ -722,7 +722,9 @@ async function loadCarriers() {
     box.append(el('label', { class: 'check' },
       el('input', { type: 'checkbox', value: a.object_id, checked: a.selected, disabled: !!a.blocked }),
       el('span', {}, `${a.carrier.toUpperCase()} ${a.account_id || ''} ${a.nickname ? '(' + a.nickname + ')' : ''}${a.test ? ' · test' : ''}`,
-        a.blocked ? el('div', { class: 'small error' }, a.blocked) : null)));
+        a.blocked ? el('div', { class: 'small error' }, a.blocked)
+          : a.shippo_managed ? el('div', { class: 'small muted' }, "Shippo's account: Shippo's discounted rates, billed to your Shippo account")
+          : el('div', { class: 'small muted' }, 'Your own carrier account: your negotiated rates'))));
   }
   box.append(el('button', { class: 'primary', onclick: (e) => busy(e.target, async () => {
     const ids = $$('input[type=checkbox]:checked', box).map((i) => i.value);
