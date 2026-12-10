@@ -12,4 +12,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-09 | 10:17 PM | Read BeWhere order PDFs without AI; clearer AI key errors |
 | 2026-12-09 | 10:34 PM | Allow Shippo's own UPS/FedEx accounts for rates |
 | 2026-12-09 | 10:38 PM | Drafts folder (auto-save); retry when UPS/FedEx are busy |
-| 2026-12-09 | 10:50 PM | Added this work log |
+| 2026-12-09 | 10:40 PM | Added this work log |
