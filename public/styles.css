@@ -280,3 +280,29 @@ td .btn, td button { min-height: 34px; padding: 5px 12px; font-size: 13px; }
 @media print { .sidebar, .pagehead, .mode-banner { display: none; } }
 .draft-status { margin: -4px 0 10px; }
 #deleteShipBtn { margin-top: 12px; }
+
+/* delivery status */
+.dstate { display: inline-block; margin: 4px 0 2px; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; }
+.dstate.ok { background: var(--accent-soft); color: var(--accent); }
+.dstate.done { background: var(--ok-soft); color: var(--ok); }
+.dstate.delayed, .dstate.late { background: var(--bad-soft); color: var(--bad); }
+.rate .arrive { color: var(--ink-2); font-weight: 500; }
+.btn.filter.active { background: var(--bad-soft); color: var(--bad); border-color: var(--bad); }
+.card.attention { border-left: 4px solid var(--bad); }
+
+/* customer picker */
+.picker { position: relative; margin-bottom: 12px; }
+.picker-results { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); background: #fff; border: 1px solid var(--line, #dde3ea); border-radius: 10px; box-shadow: 0 8px 24px rgba(16,24,40,.12); max-height: 320px; overflow: auto; }
+.picker-results button { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid #eef1f5; padding: 9px 12px; cursor: pointer; font: inherit; }
+.picker-results button:hover, .picker-results button:focus { background: var(--accent-soft); }
+.picker-results small { display: block; color: var(--ink-2); }
+.shipfrom { margin: 4px 0 14px; }
+.shipfrom .seg { margin: 4px 0 10px; }
+#customerEditor { margin: 10px 0 16px; padding: 14px; border: 1px solid #dde3ea; border-radius: 12px; background: #f8fafc; }
+
+.nav .short { display: none; }
+@media (max-width: 760px) {
+  .nav .long { display: none; }
+  .nav .short { display: inline; }
+  .nav button { font-size: 10px; }
+}

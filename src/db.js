@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { deliveryState } from '../public/dates.js';
 import {
   DEFAULT_ADDRESSES, DEFAULT_DEVICES, DEFAULT_CARTONS, DEFAULT_BOXES,
   DEFAULT_RULES, DEFAULT_SETTINGS,
@@ -77,9 +78,25 @@ CREATE TABLE IF NOT EXISTS drafts (
   created_by TEXT, updated_by TEXT,
   title TEXT, data TEXT NOT NULL
 );
+-- Address book: customers saved by hand or automatically when a label is bought.
+CREATE TABLE IF NOT EXISTS customers (
+  id INTEGER PRIMARY KEY,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_used_at INTEGER,
+  created_by TEXT,
+  name TEXT, company TEXT, street1 TEXT, street2 TEXT, city TEXT, state TEXT, zip TEXT,
+  country TEXT, phone TEXT, email TEXT, notes TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_ship_status ON shipments(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_ship_tracking ON shipments(tracking_number);
 `);
+
+// Columns added after the first release (safe to run every start).
+for (const sql of [
+  'ALTER TABLE shipments ADD COLUMN tracking_eta INTEGER',
+  'ALTER TABLE shipments ADD COLUMN delivered_at INTEGER',
+]) {
+  try { db.exec(sql); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
+}
 
 export function getSetting(key) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -139,6 +156,7 @@ export function rowToShipment(row) {
   const out = { ...row };
   for (const c of JSON_COLS) if (out[c] != null) out[c] = JSON.parse(out[c]);
   out.test_mode = !!out.test_mode;
+  out.delivery = deliveryState(out);
   return out;
 }
 

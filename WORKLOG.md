@@ -17,3 +17,6 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-09 | 10:49 PM | Minimum password length lowered from 12 to 5 characters |
 | 2026-12-09 | 10:58 PM | Download label button; file named "<order #> - label" (else company, else contact name) |
 | 2026-12-09 | 11:00 PM | Reship button (History, Home, after buying): copies address, devices and boxes into a new shipment |
+| 2026-12-09 | 11:05 PM | "Delayed in transit" status (hourly tracking check, Home + History); arrival day on every rate and quote |
+| 2026-12-09 | 11:05 PM | Customers address book (auto-saved on purchase, add/edit/delete, pick on Ship screen) |
+| 2026-12-09 | 11:05 PM | Ship-from choice per shipment: BeWhere default, Douglassville, or any other address |

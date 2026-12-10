@@ -7,6 +7,7 @@ import {
   db, getSetting, setSetting, catalog, listDevices,
   insertShipment, updateShipment, getShipment, searchShipments,
 } from './src/db.js';
+import { arrivalDate } from './public/dates.js';
 import { loginHandler, logoutHandler, requireAuth, requireAdmin, currentUser, endSessionsFor, sameOrigin } from './src/auth.js';
 import { hashPassword } from './src/password.js';
 import * as shippo from './src/shippo.js';
@@ -117,6 +118,21 @@ function addresses() {
   return mode === 'physical_origin'
     ? { from: physical, returnTo: physical, physical }
     : { from: printed, returnTo: physical, physical };
+}
+
+// Per-shipment "ship from" choice. Default = the addresses in Settings.
+// 'other' = a one-off address typed on the Ship screen (or picked from
+// customers); undeliverable packages still go back to BeWhere unless
+// return_to_other is ticked.
+function chooseFrom(b, { isReturn = false } = {}) {
+  const base = addresses();
+  const sf = b.ship_from || {};
+  if (sf.mode === 'physical') return isReturn ? { from: base.physical, returnTo: base.physical } : { from: base.physical, returnTo: base.physical };
+  if (sf.mode === 'other') {
+    const other = cleanAddress(sf.address, { label: isReturn ? 'Return-to address' : 'Ship-from address' });
+    return { from: other, returnTo: isReturn || sf.return_to_other ? other : base.physical };
+  }
+  return isReturn ? { from: base.physical, returnTo: base.physical } : { from: base.from, returnTo: base.returnTo };
 }
 
 function testLabelsPurchased() {
@@ -384,7 +400,7 @@ async function rateInto(shipment) {
 
 app.post('/api/rates', wrap(async (req, res) => {
   const b = req.body || {};
-  const { from, returnTo } = addresses();
+  const { from, returnTo } = chooseFrom(b);
   const s = insertShipment({
     status: 'quote', kind: 'outbound',
     order_number: String(b.order_number || '').slice(0, 60),
@@ -451,13 +467,18 @@ app.post('/api/shipments/:id/buy', wrap(async (req, res) => {
   const labelType = getSetting('label_file_type') || 'PDF_4x6';
   const t = await shippo.purchaseRate(rate.object_id, labelType);
   s = updateShipment(s.id, {
-    status: 'purchased', selected_rate: { ...rate, label_urls: t.label_urls, tracking_numbers: t.tracking_numbers },
+    status: 'purchased',
+    selected_rate: {
+      ...rate, label_urls: t.label_urls, tracking_numbers: t.tracking_numbers,
+      expected_delivery: arrivalDate(rate.estimated_days)?.getTime() ?? null,
+    },
     shippo_transaction_id: t.transaction_id, carrier: rate.carrier, service: rate.service,
     amount: rate.amount, currency: rate.currency,
     tracking_number: t.tracking_number, tracking_url: t.tracking_url, label_url: t.label_url,
     label_file_type: labelType, tracking_status: 'PRE_TRANSIT', tracking_updated_at: Date.now(),
     verification: { weight_verified: true, dimensions_verified: true, battery_verified: true, by: req.user.username, at: Date.now() },
   });
+  rememberCustomer(s.recipient, req.user.username);
   res.json(s);
 }));
 
@@ -487,7 +508,7 @@ app.post('/api/shipments/:id/return', wrap(async (req, res) => {
 
 app.post('/api/returns', wrap(async (req, res) => {
   // Return label without an original shipment in history.
-  const { physical } = addresses();
+  const { from: physical } = chooseFrom(req.body || {}, { isReturn: true });
   const s = insertShipment({
     status: 'quote', kind: 'return',
     order_number: String(req.body?.order_number || '').slice(0, 60),
@@ -513,11 +534,33 @@ app.post('/api/shipments/:id/void', wrap(async (req, res) => {
   res.json(updateShipment(s.id, { status: 'voided', notes: `Refund ${r.status || 'requested'}` }));
 }));
 
+async function refreshTracking(s) {
+  const t = await shippo.getTracking(s.carrier, s.tracking_number);
+  const ms = (v) => (v ? new Date(v).getTime() || null : null);
+  const patch = { tracking_status: t.status, tracking_updated_at: Date.now(), tracking_eta: ms(t.eta) };
+  if (t.status === 'DELIVERED') patch.delivered_at = ms(t.date) || Date.now();
+  return { shipment: updateShipment(s.id, patch), tracking: t };
+}
+
+// Every hour, refresh tracking for labels still on their way (last 45 days),
+// so "Delayed" shows up without anyone clicking Track.
+async function refreshOpenTracking() {
+  if (!shippo.shippoKey()) return;
+  const rows = db.prepare(`SELECT id FROM shipments WHERE status='purchased' AND tracking_number IS NOT NULL
+    AND COALESCE(tracking_status,'') NOT IN ('DELIVERED','RETURNED','FAILURE')
+    AND created_at > ? AND COALESCE(tracking_updated_at,0) < ? ORDER BY tracking_updated_at LIMIT 60`)
+    .all(Date.now() - 45 * 86400_000, Date.now() - 2 * 3600_000);
+  for (const { id } of rows) {
+    try { await refreshTracking(getShipment(id)); } catch (e) { console.warn(`tracking refresh #${id}: ${e.message}`); }
+  }
+}
+setInterval(() => refreshOpenTracking().catch(() => {}), 3600_000).unref();
+setTimeout(() => refreshOpenTracking().catch(() => {}), 60_000).unref();
+
 app.post('/api/shipments/:id/track', wrap(async (req, res) => {
   const s = getShipment(Number(req.params.id));
   if (!s?.tracking_number) throw bad('No tracking number.');
-  const t = await shippo.getTracking(s.carrier, s.tracking_number);
-  const updated = updateShipment(s.id, { tracking_status: t.status, tracking_updated_at: Date.now() });
+  const { shipment: updated, tracking: t } = await refreshTracking(s);
   res.json({ shipment: updated, tracking: t });
 }));
 
@@ -534,6 +577,69 @@ app.delete('/api/shipments/:id', wrap((req, res) => {
   if (!s) throw Object.assign(new Error('Not found'), { status: 404 });
   if (s.status === 'purchased') throw bad('Purchased shipments are kept for history. Void the label instead.');
   db.prepare('DELETE FROM shipments WHERE id=?').run(s.id);
+  res.json({ ok: true });
+}));
+
+// ---------- customers (address book) ----------
+const CUSTOMER_FIELDS = ['name', 'company', 'street1', 'street2', 'city', 'state', 'zip', 'country', 'phone', 'email', 'notes'];
+function cleanCustomer(b) {
+  const o = {};
+  for (const f of CUSTOMER_FIELDS) o[f] = String(b?.[f] ?? '').trim().slice(0, f === 'notes' ? 500 : 100);
+  o.country = o.country.toUpperCase();
+  o.state = o.state.length === 2 ? o.state.toUpperCase() : o.state;
+  if (!o.name && !o.company) throw bad('Enter a name or a company.');
+  return o;
+}
+const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function findSameCustomer(c) {
+  return db.prepare('SELECT * FROM customers').all().find((x) =>
+    norm(x.name) === norm(c.name) && norm(x.company) === norm(c.company)
+    && norm(x.street1) === norm(c.street1) && norm(x.zip).slice(0, 5) === norm(c.zip).slice(0, 5));
+}
+/** Saves a shipment's customer to the address book (or bumps last used). */
+function rememberCustomer(addr, user) {
+  try {
+    if (!addr || (!addr.name && !addr.company) || !addr.street1) return;
+    const c = cleanCustomer(addr);
+    const same = findSameCustomer(c);
+    const now = Date.now();
+    if (same) {
+      db.prepare('UPDATE customers SET last_used_at=?, phone=COALESCE(NULLIF(?,\'\'),phone), email=COALESCE(NULLIF(?,\'\'),email) WHERE id=?')
+        .run(now, c.phone, c.email, same.id);
+    } else {
+      db.prepare(`INSERT INTO customers(created_at,updated_at,last_used_at,created_by,${CUSTOMER_FIELDS.join(',')}) VALUES(?,?,?,?,${CUSTOMER_FIELDS.map(() => '?').join(',')})`)
+        .run(now, now, now, user, ...CUSTOMER_FIELDS.map((f) => c[f]));
+    }
+  } catch (e) { console.warn('remember customer:', e.message); }
+}
+app.get('/api/customers', wrap((req, res) => {
+  const q = String(req.query.q || '').trim();
+  const like = `%${q}%`;
+  const rows = q
+    ? db.prepare(`SELECT * FROM customers WHERE name LIKE ? OR company LIKE ? OR city LIKE ? OR email LIKE ? OR phone LIKE ? OR zip LIKE ?
+        ORDER BY COALESCE(last_used_at, updated_at) DESC LIMIT 50`).all(like, like, like, like, like, like)
+    : db.prepare('SELECT * FROM customers ORDER BY COALESCE(company, name) COLLATE NOCASE LIMIT 1000').all();
+  res.json(rows);
+}));
+app.post('/api/customers', wrap((req, res) => {
+  const c = cleanCustomer(req.body);
+  const same = findSameCustomer(c);
+  if (same && !req.body?.force) return res.status(409).json({ error: `${same.company || same.name} at this address is already saved.`, customer: same });
+  const now = Date.now();
+  const r = db.prepare(`INSERT INTO customers(created_at,updated_at,created_by,${CUSTOMER_FIELDS.join(',')}) VALUES(?,?,?,${CUSTOMER_FIELDS.map(() => '?').join(',')})`)
+    .run(now, now, req.user.username, ...CUSTOMER_FIELDS.map((f) => c[f]));
+  res.json(db.prepare('SELECT * FROM customers WHERE id=?').get(Number(r.lastInsertRowid)));
+}));
+app.put('/api/customers/:id', wrap((req, res) => {
+  const id = Number(req.params.id);
+  const c = cleanCustomer(req.body);
+  const r = db.prepare(`UPDATE customers SET updated_at=?, ${CUSTOMER_FIELDS.map((f) => `${f}=?`).join(',')} WHERE id=?`)
+    .run(Date.now(), ...CUSTOMER_FIELDS.map((f) => c[f]), id);
+  if (!r.changes) throw Object.assign(new Error('Customer not found.'), { status: 404 });
+  res.json(db.prepare('SELECT * FROM customers WHERE id=?').get(id));
+}));
+app.delete('/api/customers/:id', wrap((req, res) => {
+  db.prepare('DELETE FROM customers WHERE id=?').run(Number(req.params.id));
   res.json({ ok: true });
 }));
 

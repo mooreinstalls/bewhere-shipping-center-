@@ -1,3 +1,4 @@
+import { arrivalDate, fmtDay } from '/dates.js';
 // BeWhere Shipping Center — front end. Talks only to our own server (/api);
 // no API keys ever reach the browser.
 
@@ -61,7 +62,7 @@ async function busy(btn, fn) {
 // ======================= state =======================
 const ADDRESS_FIELDS = ['name', 'company', 'street1', 'street2', 'city', 'state', 'zip', 'country', 'phone', 'email'];
 let cfg = null;
-const ship = { kind: 'outbound', files: [], items: [], packages: [], mode: 'auto', shipment: null, selectedRate: null, draftId: null, finished: false };
+const ship = { shipFrom: { mode: 'default', address: {}, return_to_other: false }, kind: 'outbound', files: [], items: [], packages: [], mode: 'auto', shipment: null, selectedRate: null, draftId: null, finished: false };
 const calc = { qty: {}, mode: 'auto', packages: [] };
 
 // ======================= login =======================
@@ -128,7 +129,7 @@ function renderMode() {
 }
 
 // ======================= tabs =======================
-const TITLES = { home: 'Home', ship: 'New shipment', pack: 'Packing calculator', drafts: 'Drafts', quotes: 'Saved quotes', history: 'Shipment history', settings: 'Settings' };
+const TITLES = { home: 'Home', ship: 'New shipment', pack: 'Packing calculator', drafts: 'Drafts', customers: 'Customers', quotes: 'Saved quotes', history: 'Shipment history', settings: 'Settings' };
 $$('.nav button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 $$('[data-go]').forEach((b) => b.addEventListener('click', () => {
   const go = b.dataset.go;
@@ -147,6 +148,7 @@ function showTab(name) {
   if (name === 'home') loadHome();
   if (name === 'quotes') loadQuotes();
   if (name === 'drafts') loadDrafts();
+  if (name === 'customers') loadCustomers();
   if (name === 'history') loadHistory();
   if (name === 'settings') renderSettings();
   window.scrollTo(0, 0);
@@ -270,6 +272,7 @@ function resetShip() {
   clear($('#extractMsgs')); clear($('#validateMsgs')); clear($('#packMsgs'));
   resetRates();
   $('#labelCard').classList.add('hidden');
+  setShipFrom(null);
   loadingDraft = false;
   setDraftStatus('');
 }
@@ -434,9 +437,22 @@ function renderFromSummary() {
   const a = cfg.addresses;
   const printed = cfg.sender_mode === 'physical_origin' ? a.physical_origin : a.printed_sender;
   const line = (x) => `${x.street1}${x.street2 ? ' ' + x.street2 : ''}, ${x.city}, ${x.state} ${x.zip}`;
-  $('#fromSummary').textContent = ship.kind === 'return'
-    ? `Return label: customer → ${line(a.physical_origin)}`
-    : `Printed sender: ${line(printed)} · Returns/undeliverable: ${line(a.physical_origin)}`;
+  const sf = ship.shipFrom;
+  const isRet = ship.kind === 'return';
+  $('#shipFromLabel').textContent = isRet ? 'Return goes to' : 'Ship from';
+  $('#shipFromSeg [data-sf=physical]').classList.toggle('hidden', isRet);
+  $('#returnToOtherWrap').classList.toggle('hidden', isRet);
+  if (isRet && sf.mode === 'physical') { sf.mode = 'default'; setSegment($('#shipFromSeg'), 'sf', 'default'); }
+  $('#shipFromOther').classList.toggle('hidden', sf.mode !== 'other');
+  const other = readFromForm();
+  const otherLine = other.street1 ? line(other) : '(enter the address below)';
+  $('#fromSummary').textContent = isRet
+    ? `Return label: customer → ${sf.mode === 'other' ? otherLine : line(a.physical_origin)}`
+    : sf.mode === 'other'
+      ? `Ship from: ${otherLine} · Returns/undeliverable: ${$('#returnToOther').checked ? 'same address' : line(a.physical_origin)}`
+      : sf.mode === 'physical'
+        ? `Ship from: ${line(a.physical_origin)} (printed and returns)`
+        : `Printed sender: ${line(printed)} · Returns/undeliverable: ${line(a.physical_origin)}`;
 }
 
 function resetRates() {
@@ -455,6 +471,7 @@ $('#rateBtn').addEventListener('click', (e) => busy(e.target, async () => {
     parcels: validPackages(ship.packages),
     items: ship.items.filter((i) => i.device),
     order_number: $('#orderNumber').value.trim(),
+    ship_from: readShipFrom(),
   };
   const s = await api('POST', ship.kind === 'return' ? '/api/returns' : '/api/rates', body);
   showShipmentRates(s);
@@ -465,6 +482,25 @@ function sortRates(rates) {
   const r = [...rates].sort((a, b) => Number(a.amount) - Number(b.amount));
   if (pref === 'ups' || pref === 'fedex') r.sort((a, b) => (b.carrier.toLowerCase() === pref) - (a.carrier.toLowerCase() === pref));
   return r;
+}
+
+// "Arrives Fri, Dec 11 · 2 business days" if shipped today.
+function arrivalText(r) {
+  if (r.estimated_days == null) return r.duration_terms || 'No delivery estimate from the carrier';
+  return `Arrives ${fmtDay(arrivalDate(r.estimated_days))} · ${r.estimated_days} business day${r.estimated_days === 1 ? '' : 's'}`;
+}
+function deliveryBadge(s) {
+  const d = s.delivery;
+  if (!d) return null;
+  const exp = d.expected ? fmtDay(d.expected) : '';
+  const eta = d.eta && d.eta !== d.expected ? fmtDay(d.eta) : '';
+  switch (d.state) {
+    case 'delayed': return el('span', { class: 'dstate delayed' }, `Delayed in transit${exp ? ' · was due ' + exp : ''}${eta ? ' · now ' + eta : ''}`);
+    case 'on_schedule': return el('span', { class: 'dstate ok' }, `On schedule · arrives ${eta || exp}`);
+    case 'delivered': return el('span', { class: `dstate ${d.late ? 'late' : 'done'}` }, d.late ? 'Delivered late' : 'Delivered');
+    case 'problem': return el('span', { class: 'dstate delayed' }, `${s.tracking_status === 'RETURNED' ? 'Returned to sender' : 'Delivery problem'}`);
+    default: return null;
+  }
 }
 
 function showShipmentRates(s) {
@@ -484,7 +520,7 @@ function showShipmentRates(s) {
       el('div', { class: 'svc' }, el('strong', {}, `${r.carrier} ${r.service}`),
         Number(r.amount) === cheapest ? el('span', { class: 'tag' }, 'Cheapest') : null,
         r.estimated_days != null && r.estimated_days === fastest ? el('span', { class: 'tag' }, 'Fastest') : null,
-        el('div', { class: 'muted small' }, r.estimated_days != null ? `${r.estimated_days} business day(s)` : (r.duration_terms || ''))),
+        el('div', { class: 'small arrive' }, arrivalText(r))),
       el('div', { class: 'amt' }, money(r.amount, r.currency)));
     radio.addEventListener('change', () => {
       ship.selectedRate = r.object_id;
@@ -624,7 +660,13 @@ async function loadQuotes() {
       el('div', { class: 'top' }, el('strong', {}, `${s.kind === 'return' ? 'RETURN · ' : ''}${s.recipient.name || s.recipient.company}`),
         el('span', { class: 'muted small' }, fmtDate(s.created_at))),
       el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · ${s.parcels.length} pkg · order ${s.order_number || '—'}${s.test_mode ? ' · TEST' : ''}`),
-      cheapest ? el('div', { class: 'small' }, `From ${money(cheapest.amount)} (${cheapest.carrier} ${cheapest.service})`) : null,
+      cheapest ? el('div', { class: 'small' }, `Cheapest ${money(cheapest.amount)} · ${cheapest.carrier} ${cheapest.service} · ${arrivalText(cheapest)}`) : null,
+      (() => {
+        const withDays = (s.rates || []).filter((r) => r.estimated_days != null);
+        if (!withDays.length) return null;
+        const f = withDays.reduce((a, b) => (a.estimated_days < b.estimated_days || (a.estimated_days === b.estimated_days && Number(a.amount) <= Number(b.amount)) ? a : b));
+        return f === cheapest ? null : el('div', { class: 'small' }, `Fastest ${money(f.amount)} · ${f.carrier} ${f.service} · ${arrivalText(f)}`);
+      })(),
       el('div', { class: 'row wrap' },
         el('button', { class: 'primary', onclick: (e) => busy(e.target, () => openQuote(s)) }, 'Open & buy'),
         el('button', { class: 'danger', onclick: async () => { if (confirm('Delete this quote?')) { await api('DELETE', `/api/shipments/${s.id}`); loadQuotes(); } } }, 'Delete'))));
@@ -652,10 +694,18 @@ async function openQuote(s) {
 
 // ======================= HISTORY =======================
 let historyTimer;
+let historyDelayedOnly = false;
+$('#delayedFilter').addEventListener('click', () => { historyDelayedOnly = !historyDelayedOnly; loadHistory(); });
 $('#historySearch').addEventListener('input', () => { clearTimeout(historyTimer); historyTimer = setTimeout(loadHistory, 300); });
 async function loadHistory() {
   const q = $('#historySearch').value.trim();
-  const list = (await api('GET', `/api/shipments?q=${encodeURIComponent(q)}`)).filter((s) => s.status !== 'quote');
+  let list = (await api('GET', `/api/shipments?q=${encodeURIComponent(q)}`)).filter((s) => s.status !== 'quote');
+  const delayed = list.filter((s) => ['delayed', 'problem'].includes(s.delivery?.state));
+  const fb = $('#delayedFilter');
+  fb.textContent = `Delayed only (${delayed.length})`;
+  fb.classList.toggle('hidden', !delayed.length && !historyDelayedOnly);
+  fb.classList.toggle('active', historyDelayedOnly);
+  if (historyDelayedOnly) list = delayed;
   const box = clear($('#historyList'));
   if (!list.length) { box.append(el('div', { class: 'empty' }, q ? 'Nothing matches that search.' : 'No shipments yet. Labels you buy show up here.')); return; }
   for (const s of list) {
@@ -664,6 +714,7 @@ async function loadHistory() {
       el('div', { class: 'top' },
         el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', el('strong', {}, `${s.kind === 'return' ? 'RETURN · ' : ''}${s.recipient.name || s.recipient.company}`)),
         el('span', { class: 'muted small' }, fmtDate(s.created_at))),
+      deliveryBadge(s),
       el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · order ${s.order_number || '—'} · ${s.carrier || ''} ${s.service || ''} ${s.amount ? money(s.amount, s.currency) : ''}${s.test_mode ? ' · TEST' : ''}${s.created_by ? ' · ' + s.created_by : ''}`),
       s.tracking_number ? el('div', { class: 'small' }, 'Tracking: ', s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number,
         s.tracking_status ? ` · ${s.tracking_status}` : '') : null,
@@ -943,7 +994,16 @@ async function loadHome() {
   const week = bought.filter((s) => now - s.created_at < 7 * 86400_000).length;
   const spend = bought.filter((s) => s.created_at >= startMonth.getTime() && !s.test_mode).reduce((t, s) => t + Number(s.amount || 0), 0);
   const stat = (n, label) => el('div', { class: 'stat' }, el('b', {}, n), el('span', {}, label));
+  const late = bought.filter((s) => ['delayed', 'problem'].includes(s.delivery?.state));
   clear($('#stats')).append(stat(today, 'Labels today'), stat(week, 'Labels last 7 days'), stat(quotes.length, 'Open quotes'), stat(money(spend), 'Postage this month'));
+  const lbox = clear($('#homeDelayed'));
+  $('#homeDelayedCard').classList.toggle('hidden', !late.length);
+  for (const s of late.slice(0, 5)) {
+    lbox.append(el('div', { class: 'list-item' },
+      el('div', { class: 'top' }, el('strong', {}, `${s.kind === 'return' ? 'Return · ' : ''}${s.recipient.name || s.recipient.company}`), el('span', { class: 'muted small' }, fmtDate(s.created_at))),
+      deliveryBadge(s),
+      el('div', { class: 'muted small' }, `${s.carrier || ''} ${s.service || ''} · `, s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number || '')));
+  }
   const drafts = await refreshDraftCount();
   const dbox = clear($('#homeDrafts'));
   $('#homeDraftsCard').classList.toggle('hidden', !drafts.length);
@@ -956,6 +1016,7 @@ async function loadHome() {
       el('div', { class: 'top' },
         el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', el('strong', {}, `${s.kind === 'return' ? 'Return · ' : ''}${s.recipient.name || s.recipient.company}`)),
         el('span', { class: 'muted small' }, fmtDate(s.created_at))),
+      deliveryBadge(s),
       el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · ${s.carrier || ''} ${s.service || ''}${s.tracking_number ? ' · ' + s.tracking_number : ''}${s.test_mode ? ' · TEST' : ''}`),
       el('div', { class: 'row wrap' }, el('button', { class: 'btn small', onclick: () => reship(s) }, 'Reship'))));
   }
@@ -980,6 +1041,7 @@ function draftSnapshot() {
     items: ship.items.map((i) => ({ device: i.device || '', quantity: i.quantity ?? '', product_text: i.product_text })),
     packages: ship.packages,
     mode: ship.mode,
+    ship_from: readShipFrom(),
   };
 }
 function draftHasContent(d) {
@@ -1120,10 +1182,147 @@ async function openDraft(id) {
   $('#orderNumber').value = x.order_number || '';
   ship.items = x.items?.length ? x.items : [{ device: '', quantity: '' }];
   ship.packages = x.packages || [];
+  setShipFrom(x.ship_from);
   renderRecipientTitle(); renderFromSummary();
   renderItems(); renderShipPackages();
   loadingDraft = false;
   setDraftStatus(`Draft from ${fmtDate(d.updated_at)}`);
   showTab('ship');
   toast('Draft opened. Uploaded files are not kept in drafts; everything typed is.');
+}
+
+// ======================= SHIP FROM =======================
+function readFromForm() {
+  const r = {};
+  for (const f of ADDRESS_FIELDS) r[f] = $(`#fromForm [data-f="${f}"]`).value.trim();
+  return r;
+}
+function readShipFrom() {
+  return { mode: ship.shipFrom.mode, address: ship.shipFrom.mode === 'other' ? readFromForm() : {}, return_to_other: $('#returnToOther').checked };
+}
+function setShipFrom(sf) {
+  sf = sf || { mode: 'default', address: {}, return_to_other: false };
+  ship.shipFrom = { mode: sf.mode || 'default' };
+  setSegment($('#shipFromSeg'), 'sf', ship.shipFrom.mode);
+  for (const f of ADDRESS_FIELDS) $(`#fromForm [data-f="${f}"]`).value = sf.address?.[f] || '';
+  $('#returnToOther').checked = !!sf.return_to_other;
+  renderFromSummary();
+}
+segment($('#shipFromSeg'), 'sf', (m) => { ship.shipFrom.mode = m; resetRates(); renderFromSummary(); scheduleDraftSave(); });
+$('#fromForm').addEventListener('input', () => { resetRates(); renderFromSummary(); });
+$('#returnToOther').addEventListener('change', () => { resetRates(); renderFromSummary(); });
+
+// ======================= CUSTOMERS =======================
+const custLabel = (c) => [c.company, c.name].filter(Boolean).join(' — ') || 'Unnamed';
+const custLine = (c) => [c.street1, c.street2, c.city, [c.state, c.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+
+// Search box with a drop-down of saved customers.
+function customerPicker(root, onPick) {
+  const input = $('input', root);
+  const out = $('.picker-results', root);
+  let t;
+  const hide = () => out.classList.add('hidden');
+  input.addEventListener('input', () => {
+    clearTimeout(t);
+    t = setTimeout(async () => {
+      const q = input.value.trim();
+      if (!q) return hide();
+      const list = await api('GET', `/api/customers?q=${encodeURIComponent(q)}`).catch(() => []);
+      clear(out);
+      if (!list.length) out.append(el('div', { class: 'muted small', style: 'padding:10px 12px' }, 'No saved customer matches.'));
+      for (const c of list.slice(0, 12)) {
+        out.append(el('button', { type: 'button', onmousedown: (e) => e.preventDefault(), onclick: () => { onPick(c); input.value = ''; hide(); } },
+          el('strong', {}, custLabel(c)), el('small', {}, custLine(c))));
+      }
+      out.classList.remove('hidden');
+    }, 200);
+  });
+  input.addEventListener('blur', () => setTimeout(hide, 150));
+  input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { hide(); input.value = ''; } });
+}
+const pickToAddress = (c) => Object.fromEntries(ADDRESS_FIELDS.map((f) => [f, c[f] || '']));
+
+customerPicker($('#recipientPicker'), (c) => {
+  fillRecipient(pickToAddress(c));
+  resetRates(); renderSummary();
+  toast(`${custLabel(c)} filled in. Check the details.`);
+});
+customerPicker($('#fromPicker'), (c) => {
+  for (const f of ADDRESS_FIELDS) $(`#fromForm [data-f="${f}"]`).value = c[f] || '';
+  resetRates(); renderFromSummary(); scheduleDraftSave();
+});
+
+async function saveCustomer(addr, id = null) {
+  if (id) return api('PUT', `/api/customers/${id}`, addr);
+  try {
+    return await api('POST', '/api/customers', addr);
+  } catch (e) {
+    if (e.status !== 409) throw e;
+    if (!confirm(`${e.message} Update the saved one with these details?`)) return null;
+    return api('PUT', `/api/customers/${e.data.customer.id}`, { ...e.data.customer, ...Object.fromEntries(Object.entries(addr).filter(([, v]) => v)) });
+  }
+}
+$('#saveCustomerBtn').addEventListener('click', (e) => busy(e.target, async () => {
+  const c = await saveCustomer(readRecipient());
+  if (c) toast(`Saved to customers: ${custLabel(c)}`);
+}));
+
+let customerTimer;
+$('#customerSearch').addEventListener('input', () => { clearTimeout(customerTimer); customerTimer = setTimeout(loadCustomers, 250); });
+$('#addCustomerBtn').addEventListener('click', () => openCustomerEditor(null));
+
+function openCustomerEditor(c) {
+  const box = clear($('#customerEditor'));
+  box.classList.remove('hidden');
+  const fields = [...ADDRESS_FIELDS, 'notes'];
+  const inputs = {};
+  const grid = el('div', { class: 'grid' }, fields.map((f) => el('label', { class: ['name', 'company', 'street1', 'street2', 'notes'].includes(f) ? 'span2' : '' },
+    { name: 'Name', company: 'Company', street1: 'Street', street2: 'Apt / suite / floor', city: 'City', state: 'State', zip: 'ZIP', country: 'Country', phone: 'Phone', email: 'Email', notes: 'Notes' }[f],
+    inputs[f] = el('input', { value: c?.[f] || (f === 'country' && !c ? 'US' : ''), autocomplete: 'off' }))));
+  box.append(el('h3', {}, c ? `Edit ${custLabel(c)}` : 'New customer'), grid,
+    el('div', { class: 'row wrap' },
+      el('button', { class: 'btn primary', onclick: (e) => busy(e.target, async () => {
+        const data = Object.fromEntries(fields.map((f) => [f, inputs[f].value.trim()]));
+        const saved = await saveCustomer(data, c?.id);
+        if (!saved) return;
+        toast(`Saved: ${custLabel(saved)}`);
+        box.classList.add('hidden');
+        loadCustomers();
+      }) }, 'Save customer'),
+      el('button', { class: 'btn ghost', onclick: () => box.classList.add('hidden') }, 'Cancel')));
+  inputs.name.focus();
+}
+
+async function loadCustomers() {
+  const q = $('#customerSearch').value.trim();
+  const list = await api('GET', `/api/customers?q=${encodeURIComponent(q)}`);
+  const box = clear($('#customersList'));
+  if (!list.length) { box.append(el('div', { class: 'empty' }, q ? 'No customer matches that search.' : 'No saved customers yet. Click “+ Add customer”, or buy a label and the customer is saved automatically.')); return; }
+  for (const c of list) {
+    box.append(el('div', { class: 'list-item' },
+      el('div', { class: 'top' }, el('strong', {}, custLabel(c)),
+        el('span', { class: 'muted small' }, c.last_used_at ? `last shipped ${fmtDate(c.last_used_at)}` : '')),
+      el('div', { class: 'muted small' }, custLine(c) + (c.phone ? ` · ${c.phone}` : '') + (c.email ? ` · ${c.email}` : '')),
+      c.notes ? el('div', { class: 'small' }, c.notes) : null,
+      el('div', { class: 'row wrap' },
+        el('button', { class: 'primary', onclick: () => shipToCustomer(c, 'outbound') }, 'Ship to'),
+        el('button', { onclick: () => shipToCustomer(c, 'return') }, 'Return label'),
+        el('button', { onclick: () => { openCustomerEditor(c); window.scrollTo(0, 0); } }, 'Edit'),
+        el('button', { class: 'danger', onclick: async () => {
+          if (!confirm(`Delete ${custLabel(c)} from customers? Past shipments are not affected.`)) return;
+          await api('DELETE', `/api/customers/${c.id}`);
+          loadCustomers();
+        } }, 'Delete'))));
+  }
+}
+async function shipToCustomer(c, kind) {
+  await saveDraftNow().catch(() => {});
+  resetShip();
+  ship.kind = kind;
+  setSegment($('#kindSeg'), 'kind', kind);
+  renderRecipientTitle(); renderFromSummary();
+  fillRecipient(pickToAddress(c));
+  renderSummary();
+  showTab('ship');
+  toast(`${custLabel(c)} filled in. Add devices next.`);
 }
