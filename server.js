@@ -8,6 +8,7 @@ import {
   insertShipment, updateShipment, getShipment, searchShipments,
 } from './src/db.js';
 import { arrivalDate } from './public/dates.js';
+import { PDFDocument } from 'pdf-lib';
 import { loginHandler, logoutHandler, requireAuth, requireAdmin, currentUser, endSessionsFor, sameOrigin } from './src/auth.js';
 import { hashPassword } from './src/password.js';
 import * as shippo from './src/shippo.js';
@@ -646,28 +647,56 @@ app.delete('/api/customers/:id', wrap((req, res) => {
 // ---------- label download, named "<order #> - label" ----------
 // Shippo's label links are on another site, where a browser ignores our file
 // name, so the server fetches the label and hands it over as a named download.
-const LABEL_EXT = { PDF: 'pdf', PDF_4x6: 'pdf', PDF_4X6: 'pdf', PDF_A4: 'pdf', ZPLII: 'zpl', PNG: 'png' };
 function labelFileBase(s) {
   const r = s.recipient || {};
   const base = String(s.order_number || r.company || r.name || `shipment ${s.id}`)
     .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 80);
   return `${base} - ${s.kind === 'return' ? 'return label' : 'label'}`;
 }
+// All of a shipment's labels as ONE file (one page per box): PDF labels are
+// merged, PNG labels are placed on 4×6 PDF pages, ZPL labels are joined.
+// ?view=1 opens it in the browser to print; otherwise it downloads.
+async function fetchLabel(u) {
+  const url = new URL(u);
+  if (url.protocol !== 'https:' || !/(^|\.)(goshippo\.com|amazonaws\.com)$/i.test(url.hostname)) throw bad('Unexpected label location.');
+  const r = await fetch(url, { redirect: 'follow' });
+  if (!r.ok) throw Object.assign(new Error(`Could not fetch the label from Shippo (${r.status}).`), { status: 502 });
+  return { type: r.headers.get('content-type') || '', bytes: new Uint8Array(await r.arrayBuffer()) };
+}
+const looksPdf = (b) => b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46; // %PDF
+const looksPng = (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
 app.get('/api/shipments/:id/label', wrap(async (req, res) => {
   const s = getShipment(Number(req.params.id));
   if (!s) throw Object.assign(new Error('Not found'), { status: 404 });
   const urls = s.selected_rate?.label_urls?.length ? s.selected_rate.label_urls : [s.label_url].filter(Boolean);
-  const i = Math.max(0, Math.min(urls.length - 1, Number(req.query.i) || 0));
   if (!urls.length) throw bad('This shipment has no label.');
-  const url = new URL(urls[i]);
-  if (url.protocol !== 'https:' || !/(^|\.)(goshippo\.com|amazonaws\.com)$/i.test(url.hostname)) throw bad('Unexpected label location.');
-  const r = await fetch(url, { redirect: 'follow' });
-  if (!r.ok) throw Object.assign(new Error(`Could not fetch the label from Shippo (${r.status}).`), { status: 502 });
-  const type = r.headers.get('content-type') || 'application/octet-stream';
-  const ext = LABEL_EXT[s.label_file_type] || (type.includes('pdf') ? 'pdf' : type.includes('png') ? 'png' : 'zpl');
-  const part = urls.length > 1 ? ` ${i + 1} of ${urls.length}` : '';
-  res.attachment(`${labelFileBase(s)}${part}.${ext}`);
-  res.type(type).set('Cache-Control', 'private, no-store').send(Buffer.from(await r.arrayBuffer()));
+  const files = await Promise.all(urls.map(fetchLabel));
+  let body, type, ext;
+  if (files.every((f) => looksPdf(f.bytes) || looksPng(f.bytes))) {
+    const out = await PDFDocument.create();
+    for (const f of files) {
+      if (looksPdf(f.bytes)) {
+        const src = await PDFDocument.load(f.bytes, { ignoreEncryption: true });
+        for (const pg of await out.copyPages(src, src.getPageIndices())) out.addPage(pg);
+      } else {
+        const img = await out.embedPng(f.bytes);
+        const page = out.addPage([288, 432]); // 4×6 in at 72 pt/in
+        const scale = Math.min(288 / img.width, 432 / img.height);
+        page.drawImage(img, { x: (288 - img.width * scale) / 2, y: (432 - img.height * scale) / 2, width: img.width * scale, height: img.height * scale });
+      }
+    }
+    out.setTitle(labelFileBase(s));
+    body = Buffer.from(files.length === 1 && looksPdf(files[0].bytes) ? files[0].bytes : await out.save());
+    type = 'application/pdf'; ext = 'pdf';
+  } else { // ZPL (thermal printer code): one file, labels one after another
+    body = Buffer.concat(files.map((f) => Buffer.from(f.bytes)));
+    type = 'application/octet-stream'; ext = 'zpl';
+  }
+  const name = `${labelFileBase(s)}${urls.length > 1 ? ` (${urls.length} boxes)` : ''}.${ext}`;
+  if (req.query.view && type === 'application/pdf') res.set('Content-Disposition', `inline; filename="${name.replace(/"/g, '')}"`);
+  else res.attachment(name);
+  res.removeHeader('Content-Security-Policy'); // a PDF, not a page: let the browser's PDF viewer run
+  res.type(type).set('Cache-Control', 'private, no-store').send(body);
 }));
 
 // ---------- drafts (auto-saved, unfinished shipments) ----------

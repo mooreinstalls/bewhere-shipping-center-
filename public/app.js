@@ -598,12 +598,14 @@ $('#saveQuoteBtn').addEventListener('click', () => {
 });
 
 function labelLinks(s) {
-  const urls = s.selected_rate?.label_urls?.length ? s.selected_rate.label_urls : [s.label_url].filter(Boolean);
-  const n = urls.length > 1 ? (i) => ` ${i + 1}/${urls.length}` : () => '';
-  return urls.flatMap((u, i) => [
-    el('a', { class: 'button', href: u, target: '_blank', rel: 'noopener' }, `Open label to print${n(i)}`),
-    el('a', { class: 'button', href: `/api/shipments/${s.id}/label?i=${i}`, download: '' }, `Download label${n(i)}`),
-  ]);
+  const n = s.selected_rate?.label_urls?.length || (s.label_url ? 1 : 0);
+  if (!n) return [];
+  const all = n > 1 ? ` (${n} labels)` : '';
+  const zpl = s.label_file_type === 'ZPLII';
+  return [
+    zpl ? null : el('a', { class: 'button', href: `/api/shipments/${s.id}/label?view=1`, target: '_blank', rel: 'noopener' }, `Open label to print${all}`),
+    el('a', { class: 'button', href: `/api/shipments/${s.id}/label`, download: '' }, `Download label${all}`),
+  ];
 }
 
 function showLabel(s) {
