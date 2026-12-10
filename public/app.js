@@ -322,9 +322,9 @@ function renderItems() {
   ship.items.forEach((it, i) => {
     box.append(el('div', { class: 'itemrow' },
       el('label', {}, it.product_text ? `From order: “${it.product_text}”` : 'Device',
-        deviceSelect(it.device, (e) => { it.device = e.target.value; resetRates(); renderSummary(); })),
-      el('label', {}, 'Qty', el('input', { type: 'number', min: 1, inputmode: 'numeric', value: it.quantity ?? '', oninput: (e) => { it.quantity = e.target.value; resetRates(); renderSummary(); } })),
-      el('button', { class: 'x', 'aria-label': 'Remove', onclick: () => { ship.items.splice(i, 1); renderItems(); } }, '×')));
+        deviceSelect(it.device, (e) => { it.device = e.target.value; resetRates(); renderSummary(); itemsChanged(); })),
+      el('label', {}, 'Qty', el('input', { type: 'number', min: 1, inputmode: 'numeric', value: it.quantity ?? '', oninput: (e) => { it.quantity = e.target.value; resetRates(); renderSummary(); itemsChanged(); } })),
+      el('button', { class: 'x', 'aria-label': 'Remove', onclick: () => { ship.items.splice(i, 1); renderItems(); itemsChanged(); } }, '×')));
   });
   renderSummary();
 }
@@ -332,6 +332,26 @@ $('#addItemBtn').addEventListener('click', () => { ship.items.push({ device: '',
 segment($('#shipModeSeg'), 'mode', (m) => { ship.mode = m; });
 
 $('#packBtn').addEventListener('click', (e) => busy(e.target, suggestShipPackages));
+
+// When devices or quantities change, re-pick boxes and re-estimate weights
+// (only once packages exist, so an empty screen stays empty until asked).
+let itemsTimer;
+function itemsChanged() {
+  if (loadingDraft) return;
+  clearTimeout(itemsTimer);
+  itemsTimer = setTimeout(async () => {
+    const items = ship.items.filter((i) => i.device && Number(i.quantity) > 0);
+    if (!items.length || !ship.packages.length) return;
+    const tally = (list) => JSON.stringify(Object.entries(list.reduce((m, c) => ({ ...m, [c.device]: (m[c.device] || 0) + Number(c.quantity) }), {})).sort());
+    const packed = tally(ship.packages.flatMap((p) => p.contents || []));
+    const want = tally(items);
+    if (packed === want) return; // packages already hold exactly these devices
+    try {
+      await suggestShipPackages();
+      toast('Devices changed: box sizes and weights updated. Re-weigh before buying.');
+    } catch (e) { toast(e.message, 6000); }
+  }, 700);
+}
 async function suggestShipPackages() {
   const items = ship.items.filter((i) => i.device && Number(i.quantity) > 0).map((i) => ({ device: i.device, quantity: Number(i.quantity) }));
   if (!items.length) { toast('Add devices and quantities first.'); return; }
