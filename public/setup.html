@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Set up admin password — BeWhere Shipping</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="login">
+    <form id="f" class="card login-card" autocomplete="off">
+      <h1>Admin password</h1>
+      <p class="small muted">Choose the password for the admin login. This page turns it into a scrambled value (hash) to paste into Render. The password itself is not saved anywhere.</p>
+      <label>Password (12+ characters) <input id="p1" type="password" autocomplete="new-password" required minlength="12"></label>
+      <label>Repeat password <input id="p2" type="password" autocomplete="new-password" required minlength="12"></label>
+      <button class="primary" type="submit">Create hash</button>
+      <p id="err" class="error" role="alert"></p>
+      <div id="out" class="hidden">
+        <p class="small">In Render → your service → <strong>Environment</strong>, set <strong>ADMIN_PASSWORD_HASH</strong> to:</p>
+        <textarea id="hash" rows="4" readonly></textarea>
+        <button type="button" id="copy">Copy</button>
+        <p class="small muted">Also set <strong>ADMIN_USERNAME</strong>, then Save. Render restarts the app; sign in with that username and this password. This page stops working once the password is set.</p>
+      </div>
+    </form>
+  </div>
+  <script src="/setup.js"></script>
+</body>
+</html>

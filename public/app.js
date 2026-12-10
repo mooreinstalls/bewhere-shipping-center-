@@ -83,7 +83,13 @@ $('#logoutBtn').addEventListener('click', async () => { await api('POST', '/api/
 
 async function start() {
   const me = await fetch('/api/me', { credentials: 'same-origin' }).then((r) => r.json());
-  if (!me.authenticated) return showLogin();
+  if (!me.authenticated) {
+    showLogin();
+    if (!me.login_configured) {
+      $('#loginError').replaceChildren('The admin login is not set up yet. ', el('a', { href: '/setup.html' }, 'Create the admin password'));
+    }
+    return;
+  }
   cfg = await api('GET', '/api/config');
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');

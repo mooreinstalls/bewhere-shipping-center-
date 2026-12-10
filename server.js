@@ -43,10 +43,26 @@ app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html', ma
 
 // ---------- auth ----------
 app.post('/api/login', loginHandler);
+
+// One-time helper: turns a password into the ADMIN_PASSWORD_HASH value to paste
+// into the host's settings. Only works while no admin password is configured,
+// stores nothing, and never logs the password.
+let setupCalls = 0;
+setInterval(() => { setupCalls = 0; }, 60_000).unref();
+app.post('/api/setup/hash', (req, res) => {
+  if (process.env.ADMIN_PASSWORD_HASH) return res.status(403).json({ error: 'An admin password is already configured.' });
+  if (++setupCalls > 10) return res.status(429).json({ error: 'Too many requests. Wait a minute.' });
+  const pw = req.body?.password;
+  if (typeof pw !== 'string' || pw.length < 12) return res.status(400).json({ error: 'Use at least 12 characters.' });
+  res.set('Cache-Control', 'no-store').json({ hash: hashPassword(pw) });
+});
 app.post('/api/logout', logoutHandler);
 app.get('/api/me', (req, res) => {
   const u = currentUser(req);
-  res.json({ authenticated: !!u, user: u ? { username: u.username, role: u.role } : null });
+  res.json({
+    authenticated: !!u, user: u ? { username: u.username, role: u.role } : null,
+    login_configured: !!(process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD_HASH),
+  });
 });
 app.use('/api', requireAuth);
 
