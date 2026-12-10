@@ -1,0 +1,533 @@
+import express from 'express';
+import helmet from 'helmet';
+import multer from 'multer';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  db, getSetting, setSetting, catalog, listDevices,
+  insertShipment, updateShipment, getShipment, searchShipments,
+} from './src/db.js';
+import { loginHandler, logoutHandler, requireAuth, requireAdmin, currentUser, endSessionsFor, sameOrigin } from './src/auth.js';
+import { hashPassword } from './src/password.js';
+import * as shippo from './src/shippo.js';
+import { suggestPackages, MODES } from './src/packing.js';
+import { parseLabeled, extractWithAI, finalize, aiAvailable, REQUIRED_ADDRESS_FIELDS } from './src/extract.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const app = express();
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      imgSrc: ["'self'", 'data:', 'blob:'],
+      connectSrc: ["'self'"],
+      frameSrc: ["'self'", 'https://*.goshippo.com', 'https://*.amazonaws.com'],
+      objectSrc: ["'none'"],
+      upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null,
+    },
+  },
+  strictTransportSecurity: process.env.NODE_ENV === 'production',
+}));
+app.use(express.json({ limit: '1mb' }));
+app.use(sameOrigin);
+
+// Redirect plain HTTP to HTTPS when deployed behind a proxy.
+if (process.env.NODE_ENV === 'production') {
+  app.use((req, res, next) => (req.secure || req.path === '/healthz' ? next() : res.redirect(301, `https://${req.headers.host}${req.originalUrl}`)));
+}
+
+app.get('/healthz', (_req, res) => res.json({ ok: true }));
+app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html', maxAge: '5m' }));
+
+// ---------- auth ----------
+app.post('/api/login', loginHandler);
+app.post('/api/logout', logoutHandler);
+app.get('/api/me', (req, res) => {
+  const u = currentUser(req);
+  res.json({ authenticated: !!u, user: u ? { username: u.username, role: u.role } : null });
+});
+app.use('/api', requireAuth);
+
+// ---------- helpers ----------
+const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
+  const status = e.status && e.status >= 400 && e.status < 600 ? e.status : 500;
+  if (status >= 500) console.error(e);
+  res.status(status).json({ error: e.message || 'Server error' });
+});
+const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
+
+const ADDRESS_FIELDS = ['name', 'company', 'street1', 'street2', 'city', 'state', 'zip', 'country', 'phone', 'email'];
+function cleanAddress(a, { requireAll = true, label = 'Address' } = {}) {
+  if (!a || typeof a !== 'object') throw bad(`${label} is missing.`);
+  const out = {};
+  for (const f of ADDRESS_FIELDS) out[f] = String(a[f] ?? '').trim().slice(0, 100);
+  out.country = out.country.toUpperCase();
+  if (requireAll) {
+    const missing = REQUIRED_ADDRESS_FIELDS.filter((f) => !out[f]);
+    if (missing.length) throw bad(`${label}: missing ${missing.join(', ')}. Missing address details are never guessed — enter them.`);
+  }
+  return out;
+}
+function cleanParcels(parcels) {
+  if (!Array.isArray(parcels) || !parcels.length) throw bad('Add at least one package.');
+  if (parcels.length > 50) throw bad('Too many packages in one shipment (max 50).');
+  return parcels.map((p, i) => {
+    const o = {};
+    for (const k of ['length', 'width', 'height', 'weight']) {
+      const v = Number(p[k]);
+      if (!(v > 0) || v > 500) throw bad(`Package ${i + 1}: ${k} must be a positive number.`);
+      o[k] = Math.round(v * 100) / 100;
+    }
+    o.contents = Array.isArray(p.contents) ? p.contents.slice(0, 20).map((c) => ({ device: String(c.device || ''), quantity: Number(c.quantity) || 0 })) : [];
+    return o;
+  });
+}
+function cleanItems(items) {
+  if (!Array.isArray(items)) return [];
+  return items.slice(0, 50).map((i) => ({
+    device: i.device ? String(i.device) : null,
+    quantity: Number(i.quantity) > 0 ? Math.floor(Number(i.quantity)) : null,
+    product_text: String(i.product_text || '').slice(0, 200),
+  }));
+}
+
+function addresses() {
+  const physical = getSetting('address.physical_origin');
+  const printed = getSetting('address.printed_sender');
+  const mode = getSetting('sender_mode');
+  return mode === 'physical_origin'
+    ? { from: physical, returnTo: physical, physical }
+    : { from: printed, returnTo: physical, physical };
+}
+
+function testLabelsPurchased() {
+  return db.prepare("SELECT COUNT(*) AS n FROM shipments WHERE status IN ('purchased','voided') AND test_mode = 1").get().n;
+}
+
+function settingsPayload() {
+  return {
+    test_mode: shippo.isTestMode(),
+    shippo_configured: !!shippo.shippoKey(),
+    ai_available: aiAvailable(),
+    addresses: {
+      physical_origin: getSetting('address.physical_origin'),
+      printed_sender: getSetting('address.printed_sender'),
+    },
+    sender_mode: getSetting('sender_mode'),
+    label_file_type: getSetting('label_file_type'),
+    box_tare_lb: getSetting('box_tare_lb'),
+    dunnage_factor: getSetting('dunnage_factor'),
+    carrier_accounts: getSetting('carrier_accounts') || [],
+    carrier_preference: getSetting('carrier_preference') || 'cheapest',
+    live_purchases_enabled: !!getSetting('live_purchases_enabled'),
+    test_labels_purchased: testLabelsPurchased(),
+    catalog: catalog(),
+  };
+}
+
+// ---------- config & settings ----------
+app.get('/api/config', (req, res) => res.json({ ...settingsPayload(), user: { username: req.user.username, role: req.user.role } }));
+
+app.put('/api/settings', requireAdmin, wrap((req, res) => {
+  const b = req.body || {};
+  if (b.addresses?.physical_origin) setSetting('address.physical_origin', cleanAddress(b.addresses.physical_origin, { label: 'Physical origin' }));
+  if (b.addresses?.printed_sender) setSetting('address.printed_sender', cleanAddress(b.addresses.printed_sender, { label: 'Printed sender' }));
+  if (b.sender_mode) {
+    if (!['printed_sender', 'physical_origin'].includes(b.sender_mode)) throw bad('Invalid sender mode.');
+    setSetting('sender_mode', b.sender_mode);
+  }
+  if (b.label_file_type) {
+    if (!['PDF_4x6', 'ZPLII', 'PNG'].includes(b.label_file_type)) throw bad('Invalid label format.');
+    setSetting('label_file_type', b.label_file_type);
+  }
+  if (b.box_tare_lb != null) setSetting('box_tare_lb', Math.max(0, Number(b.box_tare_lb) || 0));
+  if (b.dunnage_factor != null) setSetting('dunnage_factor', Math.min(3, Math.max(1, Number(b.dunnage_factor) || 1.25)));
+  if (Array.isArray(b.carrier_accounts)) setSetting('carrier_accounts', b.carrier_accounts.map(String).slice(0, 20));
+  if (b.carrier_preference) {
+    if (!['cheapest', 'ups', 'fedex'].includes(b.carrier_preference)) throw bad('Invalid carrier preference.');
+    setSetting('carrier_preference', b.carrier_preference);
+  }
+  if (b.live_purchases_enabled != null) {
+    const on = !!b.live_purchases_enabled;
+    if (on && testLabelsPurchased() < 1) throw bad('Buy at least one TEST label successfully before enabling live postage.');
+    setSetting('live_purchases_enabled', on);
+  }
+  res.json(settingsPayload());
+}));
+
+// ---------- catalog editing ----------
+const num = (v, name) => {
+  const n = Number(v);
+  if (!(n > 0)) throw bad(`${name} must be a positive number.`);
+  return n;
+};
+const optNum = (v) => (v === '' || v == null ? null : Number(v) > 0 ? Number(v) : null);
+
+app.put('/api/devices/:code', requireAdmin, wrap((req, res) => {
+  const b = req.body || {};
+  const code = String(req.params.code).trim().slice(0, 40);
+  if (!code) throw bad('Device code required.');
+  const aliases = Array.isArray(b.aliases) ? b.aliases.map((a) => String(a).trim()).filter(Boolean).slice(0, 20) : [];
+  db.prepare(`INSERT INTO devices(code,length,width,height,weight,aliases,battery_info) VALUES(?,?,?,?,?,?,?)
+    ON CONFLICT(code) DO UPDATE SET length=excluded.length,width=excluded.width,height=excluded.height,weight=excluded.weight,aliases=excluded.aliases,battery_info=excluded.battery_info`)
+    .run(code, num(b.length, 'Length'), num(b.width, 'Width'), num(b.height, 'Height'), num(b.weight, 'Weight'), JSON.stringify(aliases), String(b.battery_info || '').slice(0, 300));
+  res.json(catalog());
+}));
+app.delete('/api/devices/:code', requireAdmin, wrap((req, res) => {
+  db.prepare('DELETE FROM devices WHERE code=?').run(req.params.code);
+  res.json(catalog());
+}));
+
+app.post('/api/cartons', requireAdmin, wrap((req, res) => {
+  const b = req.body || {};
+  db.prepare('INSERT INTO cartons(device,quantity,length,width,height,weight) VALUES(?,?,?,?,?,?)')
+    .run(String(b.device), Math.floor(num(b.quantity, 'Quantity')), num(b.length, 'Length'), num(b.width, 'Width'), num(b.height, 'Height'), optNum(b.weight));
+  res.json(catalog());
+}));
+app.put('/api/cartons/:id', requireAdmin, wrap((req, res) => {
+  const b = req.body || {};
+  db.prepare('UPDATE cartons SET device=?,quantity=?,length=?,width=?,height=?,weight=? WHERE id=?')
+    .run(String(b.device), Math.floor(num(b.quantity, 'Quantity')), num(b.length, 'Length'), num(b.width, 'Width'), num(b.height, 'Height'), optNum(b.weight), Number(req.params.id));
+  res.json(catalog());
+}));
+app.delete('/api/cartons/:id', requireAdmin, wrap((req, res) => {
+  db.prepare('DELETE FROM cartons WHERE id=?').run(Number(req.params.id));
+  res.json(catalog());
+}));
+
+app.post('/api/boxes', requireAdmin, wrap((req, res) => {
+  const b = req.body || {};
+  db.prepare('INSERT INTO boxes(length,width,height) VALUES(?,?,?)').run(num(b.length, 'Length'), num(b.width, 'Width'), num(b.height, 'Height'));
+  res.json(catalog());
+}));
+app.delete('/api/boxes/:id', requireAdmin, wrap((req, res) => {
+  db.prepare('DELETE FROM boxes WHERE id=?').run(Number(req.params.id));
+  res.json(catalog());
+}));
+
+app.post('/api/rules', requireAdmin, wrap((req, res) => {
+  const b = req.body || {};
+  db.prepare('INSERT INTO packing_rules(device,max_quantity,box_length,box_width,box_height,note,confirmed_weight) VALUES(?,?,?,?,?,?,?)')
+    .run(String(b.device), Math.floor(num(b.max_quantity, 'Quantity')), num(b.box_length, 'Length'), num(b.box_width, 'Width'), num(b.box_height, 'Height'), String(b.note || '').slice(0, 200), optNum(b.confirmed_weight));
+  res.json(catalog());
+}));
+app.delete('/api/mixed-rules/:id', requireAdmin, wrap((req, res) => {
+  db.prepare('DELETE FROM mixed_rules WHERE id=?').run(Number(req.params.id));
+  res.json(catalog());
+}));
+
+// Save a packing correction made in the calculator / ship screen.
+// Any signed-in user may save one (they are the ones packing); admins can delete.
+app.post('/api/corrections', wrap((req, res) => {
+  const b = req.body || {};
+  const contents = (Array.isArray(b.contents) ? b.contents : [])
+    .map((c) => ({ device: String(c.device || ''), quantity: Math.floor(Number(c.quantity)) }))
+    .filter((c) => c.device && c.quantity > 0);
+  if (!contents.length) throw bad('Nothing to save: the package has no devices.');
+  const codes = new Set(listDevices().map((d) => d.code));
+  for (const c of contents) if (!codes.has(c.device)) throw bad(`Unknown device ${c.device}.`);
+  const L = num(b.length, 'Length'); const W = num(b.width, 'Width'); const H = num(b.height, 'Height');
+  const weight = optNum(b.weight);
+  const who = req.user.username;
+  const dimsTxt = `${L}×${W}×${H}`;
+  if (contents.length === 1) {
+    const c = contents[0];
+    db.prepare('INSERT INTO packing_rules(device,max_quantity,box_length,box_width,box_height,note,confirmed_weight) VALUES(?,?,?,?,?,?,?)')
+      .run(c.device, c.quantity, L, W, H, String(b.note || `Confirmed: ${c.quantity} ${c.device} fit in ${dimsTxt} (${who})`).slice(0, 200), weight);
+  } else {
+    const map = Object.fromEntries(contents.map((c) => [c.device, c.quantity]));
+    const label = contents.map((c) => `${c.quantity} ${c.device}`).join(' + ');
+    db.prepare('INSERT INTO mixed_rules(contents,box_length,box_width,box_height,note,confirmed_weight) VALUES(?,?,?,?,?,?)')
+      .run(JSON.stringify(map), L, W, H, String(b.note || `Confirmed: ${label} fit in ${dimsTxt} (${who})`).slice(0, 200), weight);
+  }
+  res.json(catalog());
+}));
+
+// ---------- users ----------
+app.get('/api/users', requireAdmin, (_req, res) => {
+  res.json({
+    users: db.prepare('SELECT id, username, role, active, created_at FROM users ORDER BY username').all(),
+    bootstrap_admin: process.env.ADMIN_USERNAME || null,
+  });
+});
+function checkPassword(pw) {
+  if (typeof pw !== 'string' || pw.length < 12) throw bad('Password must be at least 12 characters.');
+  return pw;
+}
+app.post('/api/users', requireAdmin, wrap((req, res) => {
+  const b = req.body || {};
+  const username = String(b.username || '').trim();
+  if (!/^[A-Za-z0-9._@-]{3,40}$/.test(username)) throw bad('Username: 3–40 letters, numbers, . _ @ -');
+  if (process.env.ADMIN_USERNAME && username.toLowerCase() === process.env.ADMIN_USERNAME.toLowerCase()) throw bad('That name is the built-in admin.');
+  const role = b.role === 'admin' ? 'admin' : 'shipper';
+  try {
+    db.prepare('INSERT INTO users(username,password_hash,role,active,created_at) VALUES(?,?,?,1,?)')
+      .run(username, hashPassword(checkPassword(b.password)), role, Date.now());
+  } catch (e) {
+    if (String(e.message).includes('UNIQUE')) throw bad('That username exists.');
+    throw e;
+  }
+  res.json({ ok: true });
+}));
+app.put('/api/users/:id', requireAdmin, wrap((req, res) => {
+  const id = Number(req.params.id);
+  const u = db.prepare('SELECT * FROM users WHERE id=?').get(id);
+  if (!u) throw Object.assign(new Error('Not found'), { status: 404 });
+  const b = req.body || {};
+  if (b.role) db.prepare('UPDATE users SET role=? WHERE id=?').run(b.role === 'admin' ? 'admin' : 'shipper', id);
+  if (b.active != null) db.prepare('UPDATE users SET active=? WHERE id=?').run(b.active ? 1 : 0, id);
+  if (b.password) db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(checkPassword(b.password)), id);
+  if (b.password || b.active === false) endSessionsFor(id);
+  res.json({ ok: true });
+}));
+app.delete('/api/users/:id', requireAdmin, wrap((req, res) => {
+  const id = Number(req.params.id);
+  endSessionsFor(id);
+  db.prepare('DELETE FROM users WHERE id=?').run(id);
+  res.json({ ok: true });
+}));
+
+app.delete('/api/rules/:id', requireAdmin, wrap((req, res) => {
+  db.prepare('DELETE FROM packing_rules WHERE id=?').run(Number(req.params.id));
+  res.json(catalog());
+}));
+
+// ---------- carrier accounts ----------
+app.get('/api/carrier-accounts', requireAdmin, wrap(async (_req, res) => res.json(await shippo.listCarrierAccounts())));
+
+// ---------- order intake ----------
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024, files: 12 },
+  fileFilter: (_req, f, cb) => cb(null, ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(f.mimetype)),
+});
+
+app.post('/api/extract', upload.array('files', 12), wrap(async (req, res) => {
+  const text = String(req.body?.text || '').slice(0, 50_000);
+  const files = req.files || [];
+  if (!text.trim() && !files.length) throw bad('Paste an order or attach files first.');
+  const devices = listDevices();
+  const local = text ? parseLabeled(text, devices) : null;
+  let ai = null;
+  let aiError = null;
+  if (aiAvailable()) {
+    try { ai = await extractWithAI(text, files, devices); } catch (e) { aiError = e.message; console.error('AI extraction failed', e); }
+  } else if (files.length) {
+    aiError = 'AI reading of screenshots/PDFs is not configured (ANTHROPIC_API_KEY). Type the details in.';
+  }
+  const result = finalize({ local, ai, text, hadFiles: files.length > 0, devices });
+  if (aiError) result.warnings.unshift(aiError);
+  db.prepare('INSERT INTO orders(created_at, order_number, raw_text, extraction, recipient, items) VALUES(?,?,?,?,?,?)')
+    .run(Date.now(), result.order_number, text, JSON.stringify({ ai, local }), JSON.stringify(result.recipient), JSON.stringify(result.items));
+  res.json(result);
+}));
+
+// ---------- packing ----------
+app.post('/api/pack', wrap((req, res) => {
+  const items = cleanItems(req.body?.items).filter((i) => i.device && i.quantity);
+  const settings = { box_tare_lb: getSetting('box_tare_lb'), dunnage_factor: getSetting('dunnage_factor') };
+  const mode = MODES.includes(req.body?.mode) ? req.body.mode : 'auto';
+  res.json(suggestPackages(items, catalog(), settings, mode));
+}));
+
+// ---------- addresses ----------
+app.post('/api/validate-address', wrap(async (req, res) => {
+  res.json(await shippo.validateAddress(cleanAddress(req.body, { label: 'Recipient' })));
+}));
+
+// ---------- quotes / shipments ----------
+async function rateInto(shipment) {
+  const r = await shippo.rateShipment({
+    from: shipment.sender,
+    to: shipment.recipient,
+    returnTo: shipment.return_address,
+    parcels: shipment.parcels,
+    reference: shipment.reference || shipment.order_number,
+    isReturn: shipment.kind === 'return',
+  });
+  return updateShipment(shipment.id, {
+    shippo_shipment_id: r.shipment_id, rates: r.rates, rated_at: Date.now(),
+    notes: r.messages.length ? r.messages.join('\n') : null,
+    test_mode: shippo.isTestMode() ? 1 : 0,
+  });
+}
+
+app.post('/api/rates', wrap(async (req, res) => {
+  const b = req.body || {};
+  const { from, returnTo } = addresses();
+  const s = insertShipment({
+    status: 'quote', kind: 'outbound',
+    order_number: String(b.order_number || '').slice(0, 60),
+    reference: String(b.reference || '').slice(0, 60),
+    recipient: cleanAddress(b.recipient, { label: 'Recipient' }),
+    sender: from, return_address: returnTo,
+    parcels: cleanParcels(b.parcels),
+    items: cleanItems(b.items),
+    test_mode: shippo.isTestMode() ? 1 : 0,
+    created_by: req.user.username,
+  });
+  try {
+    res.json(await rateInto(s));
+  } catch (e) {
+    updateShipment(s.id, { status: 'error', notes: e.message });
+    throw e;
+  }
+}));
+
+app.post('/api/shipments/:id/rerate', wrap(async (req, res) => {
+  const s = getShipment(Number(req.params.id));
+  if (!s) throw Object.assign(new Error('Not found'), { status: 404 });
+  if (s.status === 'purchased') throw bad('Already purchased.');
+  const patch = {};
+  if (req.body?.parcels) patch.parcels = cleanParcels(req.body.parcels);
+  if (req.body?.recipient) patch.recipient = cleanAddress(req.body.recipient, { label: 'Recipient' });
+  if (s.kind === 'outbound') Object.assign(patch, { sender: addresses().from, return_address: addresses().returnTo });
+  patch.status = 'quote';
+  res.json(await rateInto(updateShipment(s.id, patch)));
+}));
+
+const RATE_MAX_AGE_MS = 6 * 3600_000;
+
+app.post('/api/shipments/:id/buy', wrap(async (req, res) => {
+  let s = getShipment(Number(req.params.id));
+  if (!s) throw Object.assign(new Error('Not found'), { status: 404 });
+  if (s.status === 'purchased') throw bad('This shipment already has a label.');
+  let rate = (s.rates || []).find((r) => r.object_id === req.body?.rate_id);
+  if (!rate) throw bad('Pick a rate first.');
+
+  // Physical verification is mandatory before any label purchase.
+  const v = req.body?.verification || {};
+  const missingChecks = [
+    !v.weight_verified && 'weighed every package on a scale',
+    !v.dimensions_verified && 'measured every package',
+    !v.battery_verified && 'checked battery shipping rules',
+  ].filter(Boolean);
+  if (missingChecks.length) throw bad(`Before buying, confirm you have: ${missingChecks.join(', ')}.`);
+
+  // Live postage is off until an admin enables it, which needs a successful test label first.
+  if (!shippo.isTestMode() && !getSetting('live_purchases_enabled')) {
+    throw bad('Live postage is switched off. An admin can enable it in Settings after a successful test label.');
+  }
+  // Saved quotes go stale: re-rate and buy the same carrier service.
+  if (!s.rated_at || Date.now() - s.rated_at > RATE_MAX_AGE_MS) {
+    const wanted = rate;
+    s = await rateInto(s);
+    rate = s.rates.find((r) => r.service_token === wanted.service_token && r.carrier_account === wanted.carrier_account);
+    if (!rate) throw bad(`${wanted.carrier} ${wanted.service} is no longer offered for this shipment. Choose another rate.`);
+    if (Number(rate.amount) > Number(wanted.amount) * 1.02 && !req.body?.accept_new_price) {
+      return res.status(409).json({ error: `Price changed from $${wanted.amount} to $${rate.amount}. Confirm to buy at the new price.`, shipment: s, rate_id: rate.object_id });
+    }
+  }
+  const labelType = getSetting('label_file_type') || 'PDF_4x6';
+  const t = await shippo.purchaseRate(rate.object_id, labelType);
+  s = updateShipment(s.id, {
+    status: 'purchased', selected_rate: { ...rate, label_urls: t.label_urls, tracking_numbers: t.tracking_numbers },
+    shippo_transaction_id: t.transaction_id, carrier: rate.carrier, service: rate.service,
+    amount: rate.amount, currency: rate.currency,
+    tracking_number: t.tracking_number, tracking_url: t.tracking_url, label_url: t.label_url,
+    label_file_type: labelType, tracking_status: 'PRE_TRANSIT', tracking_updated_at: Date.now(),
+    verification: { weight_verified: true, dimensions_verified: true, battery_verified: true, by: req.user.username, at: Date.now() },
+  });
+  res.json(s);
+}));
+
+app.post('/api/shipments/:id/return', wrap(async (req, res) => {
+  const orig = getShipment(Number(req.params.id));
+  if (!orig) throw Object.assign(new Error('Not found'), { status: 404 });
+  const { physical } = addresses();
+  // Shippo return labels: keep address_from = our address, address_to = customer,
+  // and set extra.is_return; the carrier label is produced customer → us.
+  const s = insertShipment({
+    status: 'quote', kind: 'return',
+    order_number: orig.order_number, reference: `RETURN ${orig.order_number || orig.id}`.slice(0, 35),
+    recipient: req.body?.recipient ? cleanAddress(req.body.recipient, { label: 'Customer' }) : orig.recipient,
+    sender: physical, return_address: physical,
+    parcels: req.body?.parcels ? cleanParcels(req.body.parcels) : orig.parcels,
+    items: orig.items, related_shipment_id: orig.id,
+    test_mode: shippo.isTestMode() ? 1 : 0,
+    created_by: req.user.username,
+  });
+  try {
+    res.json(await rateInto(s));
+  } catch (e) {
+    updateShipment(s.id, { status: 'error', notes: e.message });
+    throw e;
+  }
+}));
+
+app.post('/api/returns', wrap(async (req, res) => {
+  // Return label without an original shipment in history.
+  const { physical } = addresses();
+  const s = insertShipment({
+    status: 'quote', kind: 'return',
+    order_number: String(req.body?.order_number || '').slice(0, 60),
+    reference: `RETURN ${req.body?.order_number || ''}`.trim().slice(0, 35),
+    recipient: cleanAddress(req.body?.recipient, { label: 'Customer' }),
+    sender: physical, return_address: physical,
+    parcels: cleanParcels(req.body?.parcels), items: cleanItems(req.body?.items),
+    test_mode: shippo.isTestMode() ? 1 : 0,
+    created_by: req.user.username,
+  });
+  try {
+    res.json(await rateInto(s));
+  } catch (e) {
+    updateShipment(s.id, { status: 'error', notes: e.message });
+    throw e;
+  }
+}));
+
+app.post('/api/shipments/:id/void', wrap(async (req, res) => {
+  const s = getShipment(Number(req.params.id));
+  if (!s?.shippo_transaction_id) throw bad('No purchased label to void.');
+  const r = await shippo.refundLabel(s.shippo_transaction_id);
+  res.json(updateShipment(s.id, { status: 'voided', notes: `Refund ${r.status || 'requested'}` }));
+}));
+
+app.post('/api/shipments/:id/track', wrap(async (req, res) => {
+  const s = getShipment(Number(req.params.id));
+  if (!s?.tracking_number) throw bad('No tracking number.');
+  const t = await shippo.getTracking(s.carrier, s.tracking_number);
+  const updated = updateShipment(s.id, { tracking_status: t.status, tracking_updated_at: Date.now() });
+  res.json({ shipment: updated, tracking: t });
+}));
+
+app.get('/api/shipments', wrap((req, res) => {
+  res.json(searchShipments({ status: req.query.status ? String(req.query.status) : undefined, q: req.query.q ? String(req.query.q) : undefined }));
+}));
+app.get('/api/shipments/:id', wrap((req, res) => {
+  const s = getShipment(Number(req.params.id));
+  if (!s) throw Object.assign(new Error('Not found'), { status: 404 });
+  res.json(s);
+}));
+app.delete('/api/shipments/:id', wrap((req, res) => {
+  const s = getShipment(Number(req.params.id));
+  if (!s) throw Object.assign(new Error('Not found'), { status: 404 });
+  if (s.status === 'purchased') throw bad('Purchased shipments are kept for history. Void the label instead.');
+  db.prepare('DELETE FROM shipments WHERE id=?').run(s.id);
+  res.json({ ok: true });
+}));
+
+app.get('/api/shipments.csv', wrap((_req, res) => {
+  const rows = searchShipments({ limit: 500 });
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [['id', 'created', 'status', 'kind', 'order', 'recipient', 'city', 'state', 'carrier', 'service', 'amount', 'tracking', 'test'].join(',')];
+  for (const s of rows) {
+    lines.push([s.id, new Date(s.created_at).toISOString(), s.status, s.kind, s.order_number, s.recipient?.name, s.recipient?.city, s.recipient?.state,
+      s.carrier, s.service, s.amount, s.tracking_number, s.test_mode ? 'yes' : 'no'].map(esc).join(','));
+  }
+  res.type('text/csv').attachment('shipments.csv').send(lines.join('\n'));
+}));
+
+app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
+app.use((err, _req, res, _next) => {
+  if (err instanceof multer.MulterError) return res.status(400).json({ error: `Upload error: ${err.message}` });
+  console.error(err);
+  res.status(500).json({ error: 'Server error' });
+});
+
+const PORT = Number(process.env.PORT || 3000);
+app.listen(PORT, () => {
+  console.log(`BeWhere Shipping Center on :${PORT} — Shippo ${shippo.shippoKey() ? (shippo.isTestMode() ? 'TEST' : 'LIVE') : 'NOT CONFIGURED'} mode, AI ${aiAvailable() ? 'on' : 'off'}`);
+});

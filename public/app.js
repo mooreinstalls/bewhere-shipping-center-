@@ -1,0 +1,788 @@
+// BeWhere Shipping Center — front end. Talks only to our own server (/api);
+// no API keys ever reach the browser.
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+/** Safe element builder (never uses innerHTML with data). */
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'value') e.value = v;
+    else if (k === 'checked') e.checked = !!v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) {
+    if (c == null || c === false) continue;
+    e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return e;
+}
+const clear = (node) => { node.replaceChildren(); return node; };
+const msg = (kind, text) => el('div', { class: `msg ${kind}` }, text);
+const money = (a, c = 'USD') => (c === 'USD' ? `$${Number(a).toFixed(2)}` : `${a} ${c}`);
+const fmtDate = (ms) => new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+const dimsTxt = (p) => `${p.length}×${p.width}×${p.height}`;
+
+function toast(text, ms = 3000) {
+  const t = $('#toast');
+  t.textContent = text;
+  t.classList.remove('hidden');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.add('hidden'), ms);
+}
+
+async function api(method, url, body, { form } = {}) {
+  const opts = { method, headers: {}, credentials: 'same-origin' };
+  if (form) opts.body = form;
+  else if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+  const res = await fetch(url, opts);
+  let data = null;
+  try { data = await res.json(); } catch { /* not json */ }
+  if (res.status === 401 && url !== '/api/login') { showLogin(); throw new Error('Please sign in again.'); }
+  if (!res.ok) {
+    const err = new Error(data?.error || `Request failed (${res.status})`);
+    err.status = res.status; err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+async function busy(btn, fn) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Working…';
+  try { return await fn(); } catch (e) { toast(e.message, 6000); throw e; } finally { btn.disabled = false; btn.textContent = label; }
+}
+
+// ======================= state =======================
+const ADDRESS_FIELDS = ['name', 'company', 'street1', 'street2', 'city', 'state', 'zip', 'country', 'phone', 'email'];
+let cfg = null;
+const ship = { kind: 'outbound', files: [], items: [], packages: [], mode: 'auto', shipment: null, selectedRate: null };
+const calc = { qty: {}, mode: 'auto', packages: [] };
+
+// ======================= login =======================
+function showLogin() {
+  $('#app').classList.add('hidden');
+  $('#login').classList.remove('hidden');
+}
+$('#loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  $('#loginError').textContent = '';
+  try {
+    await api('POST', '/api/login', { username: f.get('username'), password: f.get('password') });
+    e.target.reset();
+    await start();
+  } catch (err) { $('#loginError').textContent = err.message; }
+});
+$('#logoutBtn').addEventListener('click', async () => { await api('POST', '/api/logout'); location.reload(); });
+
+async function start() {
+  const me = await fetch('/api/me', { credentials: 'same-origin' }).then((r) => r.json());
+  if (!me.authenticated) return showLogin();
+  cfg = await api('GET', '/api/config');
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  renderMode();
+  renderRecipientTitle();
+  if (!ship.items.length) ship.items = [{ device: '', quantity: '' }];
+  renderItems();
+  renderShipPackages();
+  renderCalcQty();
+  renderFromSummary();
+}
+
+function renderMode() {
+  const b = $('#modeBadge');
+  if (!cfg.shippo_configured) { b.textContent = 'SHIPPO NOT SET UP'; b.className = 'badge test'; }
+  else if (cfg.test_mode) { b.textContent = 'TEST MODE'; b.className = 'badge test'; }
+  else { b.textContent = cfg.live_purchases_enabled ? 'LIVE' : 'LIVE (LOCKED)'; b.className = 'badge live'; }
+}
+
+// ======================= tabs =======================
+$$('.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+function showTab(name) {
+  $$('.tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === name));
+  $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== `tab-${name}`));
+  if (name === 'quotes') loadQuotes();
+  if (name === 'history') loadHistory();
+  if (name === 'settings') renderSettings();
+  window.scrollTo(0, 0);
+}
+
+function segment(root, attr, onPick) {
+  $$('button', root).forEach((b) => b.addEventListener('click', () => {
+    $$('button', root).forEach((x) => x.classList.toggle('active', x === b));
+    onPick(b.dataset[attr]);
+  }));
+}
+function setSegment(root, attr, value) {
+  $$('button', root).forEach((x) => x.classList.toggle('active', x.dataset[attr] === value));
+}
+
+// ======================= SHIP: order intake =======================
+segment($('#kindSeg'), 'kind', (k) => { ship.kind = k; resetRates(); renderRecipientTitle(); renderFromSummary(); });
+function renderRecipientTitle() {
+  $('#recipientTitle').textContent = ship.kind === 'return' ? 'Customer (label ships from here back to BeWhere)' : 'Ship to';
+}
+
+$('#orderFiles').addEventListener('change', async (e) => {
+  for (const f of e.target.files) {
+    try { ship.files.push(await prepareFile(f)); } catch (err) { toast(`${f.name}: ${err.message}`); }
+  }
+  e.target.value = '';
+  renderFiles();
+});
+
+/** Images (incl. iPhone HEIC) → JPEG ≤2000px via canvas; PDFs pass through. */
+async function prepareFile(f) {
+  if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
+    if (f.size > 15 * 1024 * 1024) throw new Error('PDF is larger than 15 MB');
+    return { blob: f, name: f.name, type: 'application/pdf', preview: null };
+  }
+  const url = URL.createObjectURL(f);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('could not read this image'));
+      i.src = url;
+    });
+    const scale = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * scale);
+    c.height = Math.round(img.naturalHeight * scale);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.88));
+    return { blob, name: f.name.replace(/\.\w+$/, '') + '.jpg', type: 'image/jpeg', preview: URL.createObjectURL(blob) };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+function renderFiles() {
+  const box = clear($('#fileList'));
+  ship.files.forEach((f, i) => {
+    box.append(el('div', { class: 'file', title: f.name },
+      f.preview ? el('img', { src: f.preview, alt: f.name }) : el('span', {}, 'PDF', el('br'), f.name.slice(0, 18)),
+      el('button', { onclick: () => { ship.files.splice(i, 1); renderFiles(); }, 'aria-label': 'Remove' }, '×')));
+  });
+}
+
+$('#extractBtn').addEventListener('click', (e) => busy(e.target, async () => {
+  const form = new FormData();
+  form.append('text', $('#orderText').value);
+  for (const f of ship.files) form.append('files', f.blob, f.name);
+  const r = await api('POST', '/api/extract', undefined, { form });
+  fillRecipient(r.recipient, r.missing_fields, r.unverified_fields);
+  $('#orderNumber').value = r.order_number || '';
+  ship.items = r.items.length ? r.items.map((i) => ({ device: i.device || '', quantity: i.quantity || '', product_text: i.product_text })) : [{ device: '', quantity: '' }];
+  renderItems();
+  const box = clear($('#extractMsgs'));
+  if (r.missing_fields.length) box.append(msg('bad', `Missing — enter these yourself (never guessed): ${r.missing_fields.join(', ')}`));
+  for (const w of r.warnings) box.append(msg('warn', w));
+  if (!r.missing_fields.length && !r.warnings.length) box.append(msg('ok', `Order read${r.used_ai ? ' with AI' : ''}. Check every field before continuing.`));
+  if (r.ignored_lines.length) {
+    box.append(el('details', { class: 'small muted' }, el('summary', {}, `Ignored ${r.ignored_lines.length} fee/tax/shipping line(s)`),
+      el('ul', {}, r.ignored_lines.map((l) => el('li', {}, l)))));
+  }
+  resetRates();
+  if (ship.items.some((i) => i.device && i.quantity)) await suggestShipPackages();
+}));
+
+$('#clearBtn').addEventListener('click', () => {
+  if (!confirm('Clear this order and start over?')) return;
+  resetShip();
+});
+function resetShip() {
+  $('#orderText').value = '';
+  ship.files = [];
+  renderFiles();
+  fillRecipient({}, [], []);
+  $('#orderNumber').value = '';
+  ship.items = [{ device: '', quantity: '' }];
+  ship.packages = [];
+  renderItems();
+  renderShipPackages();
+  clear($('#extractMsgs')); clear($('#validateMsgs')); clear($('#packMsgs'));
+  resetRates();
+  $('#labelCard').classList.add('hidden');
+}
+
+function fillRecipient(r = {}, missing = [], unverified = []) {
+  for (const f of ADDRESS_FIELDS) {
+    const inp = $(`#recipientForm [data-f="${f}"]`);
+    inp.value = r[f] || '';
+    inp.classList.toggle('missing', missing.includes(f));
+    inp.classList.toggle('unverified', unverified.includes(f));
+  }
+}
+function readRecipient() {
+  const r = {};
+  for (const f of ADDRESS_FIELDS) r[f] = $(`#recipientForm [data-f="${f}"]`).value.trim();
+  return r;
+}
+$('#recipientForm').addEventListener('input', (e) => { e.target.classList.remove('missing', 'unverified'); resetRates(); });
+
+$('#validateBtn').addEventListener('click', (e) => busy(e.target, async () => {
+  const box = clear($('#validateMsgs'));
+  const v = await api('POST', '/api/validate-address', readRecipient());
+  if (v.is_valid === true) box.append(msg('ok', 'The carrier address check passed.'));
+  else if (v.is_valid === false) box.append(msg('bad', 'The address could not be verified.'));
+  else box.append(msg('info', 'Address checked.'));
+  for (const m of v.messages) box.append(msg('warn', m));
+  const s = v.suggestion;
+  const cur = readRecipient();
+  const diffs = ['street1', 'street2', 'city', 'state', 'zip'].filter((f) => (s[f] || '') !== (cur[f] || ''));
+  if (diffs.length) {
+    box.append(el('div', { class: 'msg info' },
+      `Suggested: ${[s.street1, s.street2, s.city, s.state, s.zip].filter(Boolean).join(', ')}`, el('br'),
+      el('button', { class: 'link', onclick: () => { fillRecipient({ ...cur, ...pick(s, diffs) }); clear(box); toast('Suggestion applied'); } }, 'Use suggestion')));
+  }
+  if (v.is_residential != null) box.append(msg('info', v.is_residential ? 'Residential address' : 'Commercial address'));
+}));
+const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
+
+// ======================= SHIP: devices =======================
+function deviceSelect(value, onchange) {
+  return el('select', { onchange },
+    el('option', { value: '' }, 'Choose device…'),
+    cfg.catalog.devices.map((d) => el('option', { value: d.code, selected: d.code === value }, d.code)));
+}
+function renderItems() {
+  const box = clear($('#itemsList'));
+  ship.items.forEach((it, i) => {
+    box.append(el('div', { class: 'itemrow' },
+      el('label', {}, it.product_text ? `From order: “${it.product_text}”` : 'Device',
+        deviceSelect(it.device, (e) => { it.device = e.target.value; resetRates(); })),
+      el('label', {}, 'Qty', el('input', { type: 'number', min: 1, inputmode: 'numeric', value: it.quantity ?? '', oninput: (e) => { it.quantity = e.target.value; resetRates(); } })),
+      el('button', { class: 'x', 'aria-label': 'Remove', onclick: () => { ship.items.splice(i, 1); renderItems(); } }, '×')));
+  });
+}
+$('#addItemBtn').addEventListener('click', () => { ship.items.push({ device: '', quantity: '' }); renderItems(); });
+segment($('#shipModeSeg'), 'mode', (m) => { ship.mode = m; });
+
+$('#packBtn').addEventListener('click', (e) => busy(e.target, suggestShipPackages));
+async function suggestShipPackages() {
+  const items = ship.items.filter((i) => i.device && Number(i.quantity) > 0).map((i) => ({ device: i.device, quantity: Number(i.quantity) }));
+  if (!items.length) { toast('Add devices and quantities first.'); return; }
+  const r = await api('POST', '/api/pack', { items, mode: ship.mode });
+  ship.packages = r.packages;
+  renderShipPackages();
+  const box = clear($('#packMsgs'));
+  for (const w of r.warnings) box.append(msg('warn', w));
+  resetRates();
+}
+function renderShipPackages() {
+  renderPackageEditor($('#packagesList'), ship.packages, () => { resetRates(); }, () => renderShipPackages());
+}
+$('#addPkgBtn').addEventListener('click', () => {
+  ship.packages.push(blankPackage());
+  renderShipPackages();
+});
+const blankPackage = () => ({ length: '', width: '', height: '', weight: '', weight_estimated: true, source: 'manual', notes: ['Entered by hand'], contents: [], options: [] });
+
+// ======================= shared package editor =======================
+function contentsText(p) {
+  return p.contents?.length ? p.contents.map((c) => `${c.quantity} × ${c.device}`).join(' + ') : 'No devices listed';
+}
+
+function renderPackageEditor(root, packages, onChange, rerender) {
+  clear(root);
+  if (!packages.length) { root.append(el('p', { class: 'muted' }, 'No packages yet.')); return; }
+  packages.forEach((p, idx) => {
+    const numInput = (key, label) => el('label', {}, label, el('input', {
+      type: 'number', step: '0.1', min: '0', inputmode: 'decimal', value: p[key] ?? '',
+      oninput: (e) => {
+        p[key] = e.target.value;
+        if (key === 'weight') p.weight_estimated = false;
+        p.source = p.source === 'manual' ? 'manual' : 'override';
+        onChange();
+      },
+    }));
+    const options = (p.options || []).map((o, oi) => el('button', {
+      class: `opt ${p.selected_option === oi ? 'sel' : ''}`,
+      title: o.note,
+      onclick: () => {
+        Object.assign(p, { length: o.length, width: o.width, height: o.height, weight: o.weight, weight_estimated: o.weight_estimated, source: o.source, notes: [o.note], selected_option: oi });
+        onChange(); rerender();
+      },
+    }, `${oi === 0 ? '★ ' : ''}${dimsTxt(o)} · ${o.source === 'rule' ? 'confirmed' : o.source.startsWith('carton') ? 'carton' : 'computed'} · ${o.fill}% full`));
+
+    const contentsEdit = el('div', { class: 'contents-edit' }, cfg.catalog.devices.map((d) => {
+      const c = (p.contents || []).find((x) => x.device === d.code);
+      return el('label', {}, d.code, el('input', {
+        type: 'number', min: '0', inputmode: 'numeric', value: c?.quantity || '',
+        oninput: (e) => {
+          const q = Math.floor(Number(e.target.value)) || 0;
+          p.contents = (p.contents || []).filter((x) => x.device !== d.code);
+          if (q > 0) p.contents.push({ device: d.code, quantity: q });
+          onChange();
+          head.querySelector('.contents').textContent = `Package ${idx + 1}: ${contentsText(p)}`;
+        },
+      }));
+    }));
+
+    const head = el('div', { class: 'head' },
+      el('span', { class: 'contents' }, `Package ${idx + 1}: ${contentsText(p)}`),
+      el('button', { class: 'x', 'aria-label': 'Remove package', onclick: () => { packages.splice(idx, 1); onChange(); rerender(); } }, '×'));
+
+    root.append(el('div', { class: 'pkg' },
+      head,
+      options.length ? el('div', { class: 'opts' }, options) : null,
+      el('div', { class: 'muted small' }, (p.notes || []).join(' · ')),
+      el('div', { class: 'dims' }, numInput('length', 'L (in)'), numInput('width', 'W (in)'), numInput('height', 'H (in)'), numInput('weight', 'Weight (lb)')),
+      p.weight_estimated ? el('div', { class: 'est' }, 'Estimated weight — weigh the packed box and enter the real weight.') : null,
+      el('details', {}, el('summary', { class: 'small' }, 'Edit contents / save as confirmed packing'),
+        contentsEdit,
+        el('div', { class: 'row' }, el('button', { onclick: (e) => saveCorrection(e.target, p) }, 'Save as confirmed packing')))));
+  });
+}
+
+async function saveCorrection(btn, p) {
+  if (!p.contents?.length) return toast('List the devices in this package first.');
+  if (!(Number(p.length) > 0 && Number(p.width) > 0 && Number(p.height) > 0)) return toast('Enter the box dimensions first.');
+  const weight = p.weight_estimated ? null : Number(p.weight) || null;
+  const text = `Save as confirmed: ${contentsText(p)} in ${dimsTxt(p)}${weight ? `, ${weight} lb` : ''}? Future orders will use this box first.`;
+  if (!confirm(text)) return;
+  await busy(btn, async () => {
+    cfg.catalog = await api('POST', '/api/corrections', { contents: p.contents, length: p.length, width: p.width, height: p.height, weight });
+    p.source = 'rule';
+    toast('Saved as confirmed packing.');
+  });
+}
+
+function validPackages(packages) {
+  if (!packages.length) throw new Error('Add at least one package.');
+  return packages.map((p, i) => {
+    const o = { length: Number(p.length), width: Number(p.width), height: Number(p.height), weight: Number(p.weight), contents: p.contents || [] };
+    for (const k of ['length', 'width', 'height', 'weight']) if (!(o[k] > 0)) throw new Error(`Package ${i + 1}: enter ${k}.`);
+    return o;
+  });
+}
+
+// ======================= SHIP: rates & purchase =======================
+function renderFromSummary() {
+  if (!cfg) return;
+  const a = cfg.addresses;
+  const printed = cfg.sender_mode === 'physical_origin' ? a.physical_origin : a.printed_sender;
+  const line = (x) => `${x.street1}${x.street2 ? ' ' + x.street2 : ''}, ${x.city}, ${x.state} ${x.zip}`;
+  $('#fromSummary').textContent = ship.kind === 'return'
+    ? `Return label: customer → ${line(a.physical_origin)}`
+    : `Printed sender: ${line(printed)} · Returns/undeliverable: ${line(a.physical_origin)}`;
+}
+
+function resetRates() {
+  ship.shipment = null;
+  ship.selectedRate = null;
+  clear($('#ratesList'));
+  $('#rateActions').classList.add('hidden');
+  $('#verifyBox').classList.add('hidden');
+  ['#vWeight', '#vDims', '#vBattery'].forEach((s) => { $(s).checked = false; });
+}
+
+$('#rateBtn').addEventListener('click', (e) => busy(e.target, async () => {
+  const body = {
+    recipient: readRecipient(),
+    parcels: validPackages(ship.packages),
+    items: ship.items.filter((i) => i.device),
+    order_number: $('#orderNumber').value.trim(),
+  };
+  const s = await api('POST', ship.kind === 'return' ? '/api/returns' : '/api/rates', body);
+  showShipmentRates(s);
+}));
+
+function sortRates(rates) {
+  const pref = cfg.carrier_preference;
+  const r = [...rates].sort((a, b) => Number(a.amount) - Number(b.amount));
+  if (pref === 'ups' || pref === 'fedex') r.sort((a, b) => (b.carrier.toLowerCase() === pref) - (a.carrier.toLowerCase() === pref));
+  return r;
+}
+
+function showShipmentRates(s) {
+  ship.shipment = s;
+  ship.selectedRate = null;
+  const box = clear($('#ratesList'));
+  if (s.notes) box.append(msg('info', s.notes));
+  if (!s.rates?.length) {
+    box.append(msg('bad', 'No UPS/FedEx rates came back. Check the address, package sizes, and that your carrier accounts are selected in Settings.'));
+    return;
+  }
+  const cheapest = Math.min(...s.rates.map((r) => Number(r.amount)));
+  const fastest = Math.min(...s.rates.map((r) => r.estimated_days ?? 99));
+  for (const r of sortRates(s.rates)) {
+    const radio = el('input', { type: 'radio', name: 'rate', value: r.object_id });
+    const row = el('label', { class: 'rate' }, radio,
+      el('div', { class: 'svc' }, el('strong', {}, `${r.carrier} ${r.service}`),
+        Number(r.amount) === cheapest ? el('span', { class: 'tag' }, 'Cheapest') : null,
+        r.estimated_days != null && r.estimated_days === fastest ? el('span', { class: 'tag' }, 'Fastest') : null,
+        el('div', { class: 'muted small' }, r.estimated_days != null ? `${r.estimated_days} business day(s)` : (r.duration_terms || ''))),
+      el('div', { class: 'amt' }, money(r.amount, r.currency)));
+    radio.addEventListener('change', () => {
+      ship.selectedRate = r.object_id;
+      $$('.rate', box).forEach((x) => x.classList.toggle('sel', x === row));
+    });
+    box.append(row);
+  }
+  box.append(el('div', { class: 'muted small' }, `Quote #${s.id} saved ${fmtDate(s.rated_at)}${s.test_mode ? ' · TEST rates' : ''}`));
+  $('#rateActions').classList.remove('hidden');
+  $('#verifyBox').classList.remove('hidden');
+  renderBatteryInfo(s);
+}
+
+function renderBatteryInfo(s) {
+  const codes = new Set();
+  for (const p of s.parcels || []) for (const c of p.contents || []) codes.add(c.device);
+  for (const i of s.items || []) if (i.device) codes.add(i.device);
+  const notes = cfg.catalog.devices.filter((d) => codes.has(d.code) && d.battery_info).map((d) => `${d.code}: ${d.battery_info}`);
+  const box = clear($('#batteryInfo'));
+  if (notes.length) box.append(el('ul', {}, notes.map((n) => el('li', {}, n))));
+  else box.append('No battery notes are saved for these devices yet (add them in Settings → Devices).');
+}
+
+$('#buyBtn').addEventListener('click', (e) => busy(e.target, async () => {
+  if (!ship.shipment) throw new Error('Get rates first.');
+  if (!ship.selectedRate) throw new Error('Choose a rate.');
+  const verification = { weight_verified: $('#vWeight').checked, dimensions_verified: $('#vDims').checked, battery_verified: $('#vBattery').checked };
+  if (!verification.weight_verified || !verification.dimensions_verified || !verification.battery_verified) {
+    throw new Error('Tick all three checks before buying a label.');
+  }
+  const rate = ship.shipment.rates.find((r) => r.object_id === ship.selectedRate);
+  const live = !cfg.test_mode;
+  if (!confirm(`${live ? 'BUY LIVE POSTAGE' : 'Buy TEST label'}: ${rate.carrier} ${rate.service} for ${money(rate.amount, rate.currency)}?`)) return;
+  let s;
+  try {
+    s = await api('POST', `/api/shipments/${ship.shipment.id}/buy`, { rate_id: ship.selectedRate, verification });
+  } catch (err) {
+    if (err.status !== 409) throw err;
+    if (!confirm(err.message)) { showShipmentRates(err.data.shipment); return; }
+    s = await api('POST', `/api/shipments/${ship.shipment.id}/buy`, { rate_id: err.data.rate_id, verification, accept_new_price: true });
+  }
+  showLabel(s);
+  cfg = await api('GET', '/api/config');
+}));
+
+$('#saveQuoteBtn').addEventListener('click', () => {
+  if (!ship.shipment) return;
+  toast(`Kept as quote #${ship.shipment.id} — find it under Quotes.`);
+  resetShip();
+});
+
+function labelLinks(s) {
+  const urls = s.selected_rate?.label_urls?.length ? s.selected_rate.label_urls : [s.label_url].filter(Boolean);
+  return urls.map((u, i) => el('a', { class: 'button', href: u, target: '_blank', rel: 'noopener' },
+    urls.length > 1 ? `Print label ${i + 1}/${urls.length}` : 'Open label to print'));
+}
+
+function showLabel(s) {
+  const card = $('#labelCard');
+  card.classList.remove('hidden');
+  const box = clear($('#labelInfo'));
+  box.append(
+    msg('ok', `${s.test_mode ? 'TEST label' : 'Label'} purchased: ${s.carrier} ${s.service} — ${money(s.amount, s.currency)}`),
+    el('p', {}, 'Tracking: ', s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number),
+    el('div', { class: 'row wrap' }, labelLinks(s),
+      s.kind === 'outbound' ? el('button', { onclick: () => startReturnFor(s) }, 'Create return label') : null,
+      el('button', { class: 'link', onclick: () => resetShip() }, 'New shipment')),
+    el('p', { class: 'muted small' }, s.label_file_type === 'ZPLII'
+      ? 'ZPL file: send it to the Zebra printer (it will not display in Safari).'
+      : 'In Safari: open the label, tap Share → Print (iPhone) or ⌘P (Mac), choose the 4×6 thermal printer and 100% scale.'));
+  $('#rateActions').classList.add('hidden');
+  $('#verifyBox').classList.add('hidden');
+  card.scrollIntoView({ behavior: 'smooth' });
+}
+
+// ======================= PACKING CALCULATOR =======================
+function renderCalcQty() {
+  const box = clear($('#calcQty'));
+  for (const d of cfg.catalog.devices) {
+    box.append(el('label', {}, d.code, el('input', {
+      type: 'number', min: '0', inputmode: 'numeric', value: calc.qty[d.code] || '',
+      oninput: (e) => { calc.qty[d.code] = e.target.value; },
+    })));
+  }
+}
+segment($('#calcModeSeg'), 'mode', (m) => { calc.mode = m; });
+$('#calcBtn').addEventListener('click', (e) => busy(e.target, async () => {
+  const items = Object.entries(calc.qty).filter(([, q]) => Number(q) > 0).map(([device, quantity]) => ({ device, quantity: Number(quantity) }));
+  if (!items.length) throw new Error('Enter at least one quantity.');
+  const r = await api('POST', '/api/pack', { items, mode: calc.mode });
+  calc.packages = r.packages;
+  renderCalc();
+  const box = clear($('#calcMsgs'));
+  for (const w of r.warnings) box.append(msg('warn', w));
+}));
+$('#calcResetBtn').addEventListener('click', () => { calc.qty = {}; calc.packages = []; renderCalcQty(); renderCalc(); clear($('#calcMsgs')); });
+$('#calcAddPkg').addEventListener('click', () => { calc.packages.push(blankPackage()); renderCalc(); });
+function renderCalc() {
+  renderPackageEditor($('#calcPackages'), calc.packages, updateCalcTotal, renderCalc);
+  updateCalcTotal();
+}
+function updateCalcTotal() {
+  const w = calc.packages.reduce((s, p) => s + (Number(p.weight) || 0), 0);
+  const est = calc.packages.some((p) => p.weight_estimated);
+  $('#calcTotal').textContent = calc.packages.length ? `— ${calc.packages.length} package(s), ${w.toFixed(1)} lb${est ? ' (estimated)' : ''}` : '';
+}
+$('#calcToShip').addEventListener('click', () => {
+  if (!calc.packages.length) return toast('Calculate packages first.');
+  ship.items = Object.entries(calc.qty).filter(([, q]) => Number(q) > 0).map(([device, quantity]) => ({ device, quantity: Number(quantity) }));
+  ship.packages = structuredClone(calc.packages);
+  renderItems();
+  renderShipPackages();
+  resetRates();
+  showTab('ship');
+  toast('Devices and packages copied. Enter or paste the address.');
+});
+
+// ======================= QUOTES =======================
+async function loadQuotes() {
+  const box = clear($('#quotesList'));
+  const list = await api('GET', '/api/shipments?status=quote');
+  if (!list.length) { box.append(el('p', { class: 'muted' }, 'No saved quotes.')); return; }
+  for (const s of list) {
+    const cheapest = s.rates?.length ? s.rates.reduce((a, b) => (Number(a.amount) <= Number(b.amount) ? a : b)) : null;
+    box.append(el('div', { class: 'list-item' },
+      el('div', { class: 'top' }, el('strong', {}, `${s.kind === 'return' ? 'RETURN · ' : ''}${s.recipient.name || s.recipient.company}`),
+        el('span', { class: 'muted small' }, fmtDate(s.created_at))),
+      el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · ${s.parcels.length} pkg · order ${s.order_number || '—'}${s.test_mode ? ' · TEST' : ''}`),
+      cheapest ? el('div', { class: 'small' }, `From ${money(cheapest.amount)} (${cheapest.carrier} ${cheapest.service})`) : null,
+      el('div', { class: 'row wrap' },
+        el('button', { class: 'primary', onclick: (e) => busy(e.target, () => openQuote(s)) }, 'Open & buy'),
+        el('button', { class: 'danger', onclick: async () => { if (confirm('Delete this quote?')) { await api('DELETE', `/api/shipments/${s.id}`); loadQuotes(); } } }, 'Delete'))));
+  }
+}
+
+async function openQuote(s) {
+  ship.kind = s.kind;
+  setSegment($('#kindSeg'), 'kind', s.kind);
+  renderRecipientTitle(); renderFromSummary();
+  fillRecipient(s.recipient);
+  $('#orderNumber').value = s.order_number || '';
+  ship.items = s.items?.length ? s.items.map((i) => ({ device: i.device || '', quantity: i.quantity || '' })) : [{ device: '', quantity: '' }];
+  ship.packages = s.parcels.map((p) => ({ ...p, weight_estimated: true, source: 'saved', notes: ['From saved quote — re-weigh before buying'], options: [] }));
+  renderItems(); renderShipPackages();
+  $('#labelCard').classList.add('hidden');
+  showTab('ship');
+  // Rates expire: refresh any quote older than an hour.
+  const fresh = s.rated_at && Date.now() - s.rated_at < 3600_000;
+  showShipmentRates(fresh ? s : await api('POST', `/api/shipments/${s.id}/rerate`, {}));
+  $('#ratesList').scrollIntoView({ behavior: 'smooth' });
+}
+
+// ======================= HISTORY =======================
+let historyTimer;
+$('#historySearch').addEventListener('input', () => { clearTimeout(historyTimer); historyTimer = setTimeout(loadHistory, 300); });
+async function loadHistory() {
+  const q = $('#historySearch').value.trim();
+  const list = (await api('GET', `/api/shipments?q=${encodeURIComponent(q)}`)).filter((s) => s.status !== 'quote');
+  const box = clear($('#historyList'));
+  if (!list.length) { box.append(el('p', { class: 'muted' }, 'No shipments yet.')); return; }
+  for (const s of list) {
+    const trackOut = el('div', { class: 'small muted' });
+    box.append(el('div', { class: 'list-item' },
+      el('div', { class: 'top' },
+        el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', el('strong', {}, `${s.kind === 'return' ? 'RETURN · ' : ''}${s.recipient.name || s.recipient.company}`)),
+        el('span', { class: 'muted small' }, fmtDate(s.created_at))),
+      el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · order ${s.order_number || '—'} · ${s.carrier || ''} ${s.service || ''} ${s.amount ? money(s.amount, s.currency) : ''}${s.test_mode ? ' · TEST' : ''}${s.created_by ? ' · ' + s.created_by : ''}`),
+      s.tracking_number ? el('div', { class: 'small' }, 'Tracking: ', s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number,
+        s.tracking_status ? ` · ${s.tracking_status}` : '') : null,
+      s.status === 'error' && s.notes ? msg('bad', s.notes) : null,
+      trackOut,
+      s.status === 'purchased' ? el('div', { class: 'row wrap' },
+        labelLinks(s),
+        el('button', { onclick: (e) => busy(e.target, async () => {
+          const r = await api('POST', `/api/shipments/${s.id}/track`);
+          clear(trackOut).append(`${r.tracking.status}${r.tracking.details ? ' — ' + r.tracking.details : ''}${r.tracking.eta ? ' · ETA ' + new Date(r.tracking.eta).toLocaleDateString() : ''}`);
+        }) }, 'Track'),
+        s.kind === 'outbound' ? el('button', { onclick: () => startReturnFor(s) }, 'Return label') : null,
+        el('button', { class: 'danger', onclick: (e) => busy(e.target, async () => {
+          if (!confirm('Void this label and request a refund? Only do this if it has not been used.')) return;
+          await api('POST', `/api/shipments/${s.id}/void`);
+          loadHistory();
+        }) }, 'Void')) : null));
+  }
+}
+
+async function startReturnFor(s) {
+  if (!confirm(`Create a return label from ${s.recipient.name || s.recipient.company} back to BeWhere?`)) return;
+  const r = await api('POST', `/api/shipments/${s.id}/return`, {});
+  await openQuote(r);
+}
+
+// ======================= SETTINGS =======================
+function addrForm(root, addr) {
+  clear(root);
+  for (const f of ADDRESS_FIELDS) {
+    root.append(el('label', { class: ['name', 'company', 'street1', 'street2'].includes(f) ? 'span2' : '' }, f, el('input', { 'data-f': f, value: addr?.[f] || '' })));
+  }
+}
+const readAddr = (root) => Object.fromEntries(ADDRESS_FIELDS.map((f) => [f, $(`[data-f="${f}"]`, root).value.trim()]));
+
+async function renderSettings() {
+  cfg = await api('GET', '/api/config');
+  renderMode(); renderFromSummary();
+  const isAdmin = cfg.user.role === 'admin';
+  $('#adminOnly').classList.toggle('hidden', !isAdmin);
+  $('#notAdmin').classList.toggle('hidden', isAdmin);
+
+  const mi = clear($('#modeInfo'));
+  mi.append(el('p', {}, `Signed in as ${cfg.user.username} (${cfg.user.role}).`));
+  mi.append(msg(cfg.test_mode ? 'warn' : 'ok', !cfg.shippo_configured ? 'Shippo key not configured on the server.'
+    : cfg.test_mode ? 'TEST mode: labels are free and not valid for shipping.' : 'LIVE Shippo key: labels cost real money.'));
+  mi.append(el('p', { class: 'small muted' }, `AI order reading: ${cfg.ai_available ? 'on' : 'off (no ANTHROPIC_API_KEY)'} · Test labels purchased: ${cfg.test_labels_purchased}`));
+  if (isAdmin) {
+    const live = el('input', { type: 'checkbox', checked: cfg.live_purchases_enabled, disabled: cfg.test_labels_purchased < 1 && !cfg.live_purchases_enabled });
+    live.addEventListener('change', async () => {
+      try { cfg = { ...cfg, ...(await api('PUT', '/api/settings', { live_purchases_enabled: live.checked })) }; renderMode(); toast('Saved'); } catch (e) { live.checked = !live.checked; toast(e.message, 6000); }
+    });
+    mi.append(el('label', { class: 'check' }, live, 'Allow live postage purchases (needs a live Shippo key on the server and at least one successful test label)'));
+  }
+  if (!isAdmin) return;
+
+  $('#senderMode').value = cfg.sender_mode;
+  $('#labelType').value = cfg.label_file_type;
+  $('#carrierPref').value = cfg.carrier_preference;
+  $('#tare').value = cfg.box_tare_lb;
+  $('#dunnage').value = cfg.dunnage_factor;
+  addrForm($('#addrPrinted'), cfg.addresses.printed_sender);
+  addrForm($('#addrPhysical'), cfg.addresses.physical_origin);
+  renderCatalogTables();
+  renderUsers();
+}
+
+$('#saveSettingsBtn').addEventListener('click', (e) => busy(e.target, async () => {
+  const r = await api('PUT', '/api/settings', {
+    sender_mode: $('#senderMode').value, label_file_type: $('#labelType').value, carrier_preference: $('#carrierPref').value,
+    box_tare_lb: $('#tare').value, dunnage_factor: $('#dunnage').value,
+    addresses: { printed_sender: readAddr($('#addrPrinted')), physical_origin: readAddr($('#addrPhysical')) },
+  });
+  cfg = { ...cfg, ...r };
+  renderFromSummary();
+  toast('Settings saved');
+}));
+
+$('#loadCarriersBtn').addEventListener('click', (e) => busy(e.target, loadCarriers));
+async function loadCarriers() {
+  const list = await api('GET', '/api/carrier-accounts');
+  const box = clear($('#carrierList'));
+  if (!list.length) { box.append(msg('warn', 'No UPS or FedEx accounts found in Shippo. Connect your own accounts in the Shippo dashboard → Carriers.')); return; }
+  for (const a of list) {
+    box.append(el('label', { class: 'check' },
+      el('input', { type: 'checkbox', value: a.object_id, checked: a.selected, disabled: !!a.blocked }),
+      el('span', {}, `${a.carrier.toUpperCase()} ${a.account_id || ''} ${a.nickname ? '(' + a.nickname + ')' : ''}${a.test ? ' · test' : ''}`,
+        a.blocked ? el('div', { class: 'small error' }, a.blocked) : null)));
+  }
+  box.append(el('button', { class: 'primary', onclick: (e) => busy(e.target, async () => {
+    const ids = $$('input[type=checkbox]:checked', box).map((i) => i.value);
+    await api('PUT', '/api/settings', { carrier_accounts: ids });
+    toast(`${ids.length} account(s) selected`);
+  }) }, 'Save carrier selection'));
+}
+
+function table(headers, rows) {
+  return el('div', { class: 'tablewrap' }, el('table', {}, el('thead', {}, el('tr', {}, headers.map((h) => el('th', {}, h)))), el('tbody', {}, rows)));
+}
+const cellInput = (value, attrs = {}) => el('td', {}, el('input', { value: value ?? '', ...attrs }));
+const numAttrs = { type: 'number', step: '0.01', min: '0', inputmode: 'decimal' };
+
+function renderCatalogTables() {
+  const c = cfg.catalog;
+  const updateCatalog = (cat) => { cfg.catalog = cat; renderCatalogTables(); renderCalcQty(); toast('Saved'); };
+
+  // Devices
+  const devRows = c.devices.map((d) => {
+    const tr = el('tr', {}, el('td', {}, el('strong', {}, d.code)),
+      cellInput(d.length, numAttrs), cellInput(d.width, numAttrs), cellInput(d.height, numAttrs), cellInput(d.weight, numAttrs),
+      cellInput(d.aliases.join(', ')), cellInput(d.battery_info, { placeholder: 'e.g. Li-ion in equipment' }));
+    tr.append(el('td', {}, el('button', { onclick: (e) => busy(e.target, async () => {
+      const v = $$('input', tr).map((i) => i.value);
+      updateCatalog(await api('PUT', `/api/devices/${encodeURIComponent(d.code)}`, {
+        length: v[0], width: v[1], height: v[2], weight: v[3], aliases: v[4].split(','), battery_info: v[5],
+      }));
+    }) }, 'Save')));
+    return tr;
+  });
+  const newDev = el('tr', {}, cellInput('', { placeholder: 'New device' }), cellInput('', numAttrs), cellInput('', numAttrs), cellInput('', numAttrs), cellInput('', numAttrs), cellInput(''), cellInput(''));
+  newDev.append(el('td', {}, el('button', { onclick: (e) => busy(e.target, async () => {
+    const v = $$('input', newDev).map((i) => i.value);
+    if (!v[0].trim()) throw new Error('Enter a device name.');
+    updateCatalog(await api('PUT', `/api/devices/${encodeURIComponent(v[0].trim())}`, { length: v[1], width: v[2], height: v[3], weight: v[4], aliases: v[5].split(','), battery_info: v[6] }));
+  }) }, 'Add')));
+  clear($('#devicesTable')).append(table(['Device', 'L', 'W', 'H', 'lb', 'Aliases', 'Battery note', ''], [...devRows, newDev]));
+
+  // Cartons
+  const devOpts = (sel) => c.devices.map((d) => el('option', { value: d.code, selected: d.code === sel }, d.code));
+  const cartonRow = (ct) => {
+    const tr = el('tr', {}, el('td', {}, el('select', {}, devOpts(ct?.device))),
+      cellInput(ct?.quantity, { type: 'number', min: 1, inputmode: 'numeric' }), cellInput(ct?.length, numAttrs), cellInput(ct?.width, numAttrs), cellInput(ct?.height, numAttrs),
+      cellInput(ct?.weight, { ...numAttrs, placeholder: 'TBD' }));
+    const read = () => { const v = $$('input', tr).map((i) => i.value); return { device: $('select', tr).value, quantity: v[0], length: v[1], width: v[2], height: v[3], weight: v[4] }; };
+    tr.append(el('td', {}, ct
+      ? [el('button', { onclick: (e) => busy(e.target, async () => updateCatalog(await api('PUT', `/api/cartons/${ct.id}`, read()))) }, 'Save'),
+        el('button', { class: 'x', onclick: async () => { if (confirm('Delete carton?')) updateCatalog(await api('DELETE', `/api/cartons/${ct.id}`)); } }, '×')]
+      : el('button', { onclick: (e) => busy(e.target, async () => updateCatalog(await api('POST', '/api/cartons', read()))) }, 'Add')));
+    return tr;
+  };
+  clear($('#cartonsTable')).append(table(['Device', 'Qty', 'L', 'W', 'H', 'lb', ''], [...c.cartons.map(cartonRow), cartonRow(null)]));
+
+  // Boxes
+  const boxRows = c.boxes.map((b) => el('tr', {}, el('td', {}, dimsTxt(b)), el('td', {},
+    el('button', { class: 'x', onclick: async () => { if (confirm(`Remove ${dimsTxt(b)} from inventory?`)) updateCatalog(await api('DELETE', `/api/boxes/${b.id}`)); } }, '×'))));
+  const newBox = el('tr', {}, el('td', {}, el('div', { class: 'dims' },
+    el('input', { ...numAttrs, placeholder: 'L' }), el('input', { ...numAttrs, placeholder: 'W' }), el('input', { ...numAttrs, placeholder: 'H' }))));
+  newBox.append(el('td', {}, el('button', { onclick: (e) => busy(e.target, async () => {
+    const v = $$('input', newBox).map((i) => i.value);
+    updateCatalog(await api('POST', '/api/boxes', { length: v[0], width: v[1], height: v[2] }));
+  }) }, 'Add')));
+  clear($('#boxesTable')).append(table(['Box (in)', ''], [...boxRows, newBox]));
+
+  // Rules
+  const ruleRows = c.rules.map((r) => el('tr', {}, el('td', {}, `${r.max_quantity} ${r.device}`), el('td', {}, `${r.box_length}×${r.box_width}×${r.box_height}`),
+    el('td', {}, r.confirmed_weight ? `${r.confirmed_weight} lb` : ''), el('td', { class: 'small muted' }, r.note),
+    el('td', {}, el('button', { class: 'x', onclick: async () => { if (confirm('Delete this rule?')) updateCatalog(await api('DELETE', `/api/rules/${r.id}`)); } }, '×'))));
+  const newRule = el('tr', {}, el('td', {}, el('select', {}, devOpts()), el('input', { type: 'number', min: 1, placeholder: 'Qty', inputmode: 'numeric' })),
+    el('td', {}, el('div', { class: 'dims' }, el('input', { ...numAttrs, placeholder: 'L' }), el('input', { ...numAttrs, placeholder: 'W' }), el('input', { ...numAttrs, placeholder: 'H' }))),
+    el('td', {}, el('input', { ...numAttrs, placeholder: 'lb (opt.)' })), el('td', {}, el('input', { placeholder: 'Note' })));
+  newRule.append(el('td', {}, el('button', { onclick: (e) => busy(e.target, async () => {
+    const v = $$('input', newRule).map((i) => i.value);
+    updateCatalog(await api('POST', '/api/rules', { device: $('select', newRule).value, max_quantity: v[0], box_length: v[1], box_width: v[2], box_height: v[3], confirmed_weight: v[4], note: v[5] }));
+  }) }, 'Add')));
+  clear($('#rulesTable')).append(table(['Up to', 'Box', 'Weight', 'Note', ''], [...ruleRows, newRule]));
+
+  const mixed = c.mixed_rules.map((r) => el('tr', {}, el('td', {}, Object.entries(r.contents).map(([d, q]) => `${q} ${d}`).join(' + ')),
+    el('td', {}, `${r.box_length}×${r.box_width}×${r.box_height}`), el('td', {}, r.confirmed_weight ? `${r.confirmed_weight} lb` : ''),
+    el('td', {}, el('button', { class: 'x', onclick: async () => { if (confirm('Delete?')) updateCatalog(await api('DELETE', `/api/mixed-rules/${r.id}`)); } }, '×'))));
+  clear($('#mixedRulesTable')).append(mixed.length ? table(['Contents', 'Box', 'Weight', ''], mixed)
+    : el('p', { class: 'muted small' }, 'None yet. Save one from the Pack tab or a shipment package (“Save as confirmed packing”).'));
+}
+
+async function renderUsers() {
+  const { users, bootstrap_admin } = await api('GET', '/api/users');
+  const rows = users.map((u) => {
+    const role = el('select', {}, el('option', { value: 'shipper', selected: u.role === 'shipper' }, 'Shipper'), el('option', { value: 'admin', selected: u.role === 'admin' }, 'Admin'));
+    role.addEventListener('change', async () => { await api('PUT', `/api/users/${u.id}`, { role: role.value }); toast('Role saved'); });
+    return el('tr', {}, el('td', {}, u.username), el('td', {}, role),
+      el('td', {}, el('button', { onclick: async () => { await api('PUT', `/api/users/${u.id}`, { active: !u.active }); renderUsers(); } }, u.active ? 'Disable' : 'Enable')),
+      el('td', {}, el('button', { onclick: async () => {
+        const pw = prompt(`New password for ${u.username} (min 12 characters):`);
+        if (pw) { try { await api('PUT', `/api/users/${u.id}`, { password: pw }); toast('Password changed'); } catch (e) { toast(e.message); } }
+      } }, 'Reset password')),
+      el('td', {}, el('button', { class: 'x', onclick: async () => { if (confirm(`Delete ${u.username}?`)) { await api('DELETE', `/api/users/${u.id}`); renderUsers(); } } }, '×')));
+  });
+  const nu = el('input', { placeholder: 'username', autocapitalize: 'none' });
+  const np = el('input', { type: 'password', placeholder: 'password (12+)', autocomplete: 'new-password' });
+  const nr = el('select', {}, el('option', { value: 'shipper' }, 'Shipper'), el('option', { value: 'admin' }, 'Admin'));
+  const add = el('tr', {}, el('td', {}, nu), el('td', {}, nr), el('td', { colspan: 2 }, np),
+    el('td', {}, el('button', { onclick: (e) => busy(e.target, async () => {
+      await api('POST', '/api/users', { username: nu.value, password: np.value, role: nr.value });
+      renderUsers();
+    }) }, 'Add')));
+  clear($('#usersTable')).append(
+    el('p', { class: 'muted small' }, `Shippers can quote, pack and buy labels. Admins can also change settings. ${bootstrap_admin ? `Built-in admin “${bootstrap_admin}” (from server settings) always works.` : ''}`),
+    table(['User', 'Role', '', '', ''], [...rows, add]));
+}
+
+// ======================= boot =======================
+start().catch((e) => { console.error(e); showLogin(); });

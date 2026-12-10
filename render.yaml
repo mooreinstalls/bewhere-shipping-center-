@@ -1,0 +1,32 @@
+# Render Blueprint: one small web service + a 1 GB persistent disk for the database.
+services:
+  - type: web
+    name: bewhere-shipping
+    runtime: node
+    plan: starter
+    region: virginia
+    buildCommand: npm ci --omit=dev
+    startCommand: node --no-warnings=ExperimentalWarning server.js
+    healthCheckPath: /healthz
+    autoDeploy: true
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /var/data
+      - key: SHIPPO_REQUIRE_TEST
+        value: "true"
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD_HASH
+        sync: false
+      - key: SHIPPO_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: SHIPPO_EXCLUDED_ACCOUNTS
+        sync: false

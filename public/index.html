@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Shipping">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0f3d5e">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <title>BeWhere Shipping Center</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="login" class="login hidden">
+    <form id="loginForm" class="card login-card" autocomplete="on">
+      <h1>BeWhere Shipping Center</h1>
+      <label>Username <input name="username" autocomplete="username" autocapitalize="none" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary" type="submit">Sign in</button>
+      <p id="loginError" class="error" role="alert"></p>
+    </form>
+  </div>
+
+  <div id="app" class="hidden">
+    <header class="topbar">
+      <div class="brand">BeWhere Shipping</div>
+      <div id="modeBadge" class="badge"></div>
+      <button id="logoutBtn" class="link">Sign out</button>
+    </header>
+    <nav class="tabs" role="tablist">
+      <button data-tab="ship" class="active">Ship</button>
+      <button data-tab="pack">Pack</button>
+      <button data-tab="quotes">Quotes</button>
+      <button data-tab="history">History</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+
+    <main>
+      <!-- SHIP -->
+      <section id="tab-ship" class="tab">
+        <div class="seg" id="kindSeg">
+          <button data-kind="outbound" class="active">Outbound</button>
+          <button data-kind="return">Return label</button>
+        </div>
+
+        <div class="card">
+          <h2>1. Order</h2>
+          <textarea id="orderText" rows="7" placeholder="Paste the customer order here…"></textarea>
+          <div class="row wrap">
+            <label class="filebtn">Add screenshots, photos or PDFs
+              <input id="orderFiles" type="file" multiple accept="image/*,application/pdf">
+            </label>
+            <button id="extractBtn" class="primary">Read order</button>
+            <button id="clearBtn" class="link">Start over</button>
+          </div>
+          <div id="fileList" class="files"></div>
+          <div id="extractMsgs"></div>
+        </div>
+
+        <div class="card">
+          <h2>2. <span id="recipientTitle">Ship to</span></h2>
+          <div class="grid" id="recipientForm">
+            <label class="span2">Name <input data-f="name" autocomplete="off"></label>
+            <label class="span2">Company <input data-f="company" autocomplete="off"></label>
+            <label class="span2">Street <input data-f="street1" autocomplete="off"></label>
+            <label class="span2">Street 2 <input data-f="street2" autocomplete="off"></label>
+            <label>City <input data-f="city" autocomplete="off"></label>
+            <label>State <input data-f="state" autocomplete="off" maxlength="30"></label>
+            <label>ZIP <input data-f="zip" autocomplete="off" inputmode="numeric"></label>
+            <label>Country <input data-f="country" autocomplete="off" maxlength="2"></label>
+            <label>Phone <input data-f="phone" type="tel" autocomplete="off"></label>
+            <label>Email <input data-f="email" type="email" autocomplete="off"></label>
+            <label class="span2">Order # <input id="orderNumber" autocomplete="off"></label>
+          </div>
+          <div class="row"><button id="validateBtn">Check address</button></div>
+          <div id="validateMsgs"></div>
+        </div>
+
+        <div class="card">
+          <h2>3. Devices</h2>
+          <div id="itemsList"></div>
+          <div class="row wrap">
+            <button id="addItemBtn">+ Device</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>4. Packages</h2>
+          <div class="seg small-seg" id="shipModeSeg">
+            <button data-mode="auto" class="active">Automatic</button>
+            <button data-mode="factory_only">Factory cartons</button>
+            <button data-mode="boxes_only">Regular boxes</button>
+          </div>
+          <div class="row wrap"><button id="packBtn" class="primary">Suggest packages</button></div>
+          <div id="packagesList"></div>
+          <div class="row wrap"><button id="addPkgBtn">+ Package</button></div>
+          <div id="packMsgs"></div>
+        </div>
+
+        <div class="card">
+          <h2>5. Rates</h2>
+          <div id="fromSummary" class="muted small"></div>
+          <div class="row"><button id="rateBtn" class="primary">Compare rates</button></div>
+          <div id="ratesList"></div>
+          <div class="verify hidden" id="verifyBox">
+            <h3>Before buying — confirm</h3>
+            <label class="check"><input type="checkbox" id="vWeight"> I weighed every package on a scale and entered the real weight</label>
+            <label class="check"><input type="checkbox" id="vDims"> I measured every package and the dimensions are correct</label>
+            <label class="check"><input type="checkbox" id="vBattery"> I checked the battery shipping rules for this shipment and service</label>
+            <div id="batteryInfo" class="muted small"></div>
+          </div>
+          <div class="row wrap hidden" id="rateActions">
+            <button id="buyBtn" class="primary">Buy label</button>
+            <button id="saveQuoteBtn">Keep as quote</button>
+          </div>
+        </div>
+
+        <div class="card hidden" id="labelCard">
+          <h2>Label</h2>
+          <div id="labelInfo"></div>
+        </div>
+      </section>
+
+      <!-- PACKING CALCULATOR -->
+      <section id="tab-pack" class="tab hidden">
+        <div class="card">
+          <h2>Packaging calculator</h2>
+          <div id="calcQty" class="grid"></div>
+          <div class="seg small-seg" id="calcModeSeg">
+            <button data-mode="auto" class="active">Automatic</button>
+            <button data-mode="factory_only">Factory cartons</button>
+            <button data-mode="boxes_only">Regular boxes</button>
+          </div>
+          <div class="row wrap">
+            <button id="calcBtn" class="primary">Calculate</button>
+            <button id="calcResetBtn" class="link">Clear</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Packages <span id="calcTotal" class="muted small"></span></h2>
+          <div id="calcPackages"><p class="muted">Enter quantities and tap Calculate.</p></div>
+          <div class="row wrap"><button id="calcAddPkg">+ Package</button>
+            <button id="calcToShip" class="primary">Use for a shipment</button></div>
+          <div id="calcMsgs"></div>
+        </div>
+      </section>
+
+      <!-- QUOTES -->
+      <section id="tab-quotes" class="tab hidden">
+        <div class="card">
+          <h2>Saved quotes</h2>
+          <div id="quotesList"></div>
+        </div>
+      </section>
+
+      <!-- HISTORY -->
+      <section id="tab-history" class="tab hidden">
+        <div class="card">
+          <div class="row wrap">
+            <input id="historySearch" type="search" placeholder="Search tracking #, order #, name…">
+            <a class="button" href="/api/shipments.csv">Export CSV</a>
+          </div>
+          <div id="historyList"></div>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section id="tab-settings" class="tab hidden">
+        <div class="card">
+          <h2>Mode</h2>
+          <div id="modeInfo"></div>
+        </div>
+        <div id="adminOnly">
+        <div class="card">
+          <h2>Carrier accounts</h2>
+          <p class="muted small">Tick your own UPS and FedEx accounts. InXpress and Shippo-managed accounts are blocked.</p>
+          <div id="carrierList"><button id="loadCarriersBtn">Load accounts from Shippo</button></div>
+        </div>
+        <div class="card">
+          <h2>Labels &amp; sender</h2>
+          <label>Printed sender on outbound labels
+            <select id="senderMode">
+              <option value="printed_sender">Conshohocken (printed) — returns to Douglassville</option>
+              <option value="physical_origin">Douglassville for both</option>
+            </select>
+          </label>
+          <label>Carrier preference
+            <select id="carrierPref">
+              <option value="cheapest">Cheapest first</option>
+              <option value="ups">UPS first</option>
+              <option value="fedex">FedEx first</option>
+            </select>
+          </label>
+          <label>Label format
+            <select id="labelType">
+              <option value="PDF_4x6">PDF 4×6 (print from Safari to thermal printer)</option>
+              <option value="ZPLII">ZPL II (Zebra raw)</option>
+              <option value="PNG">PNG</option>
+            </select>
+          </label>
+          <div class="grid">
+            <label>Box packaging weight (lb) <input id="tare" type="number" step="0.05" min="0"></label>
+            <label>Mixed-order space factor <input id="dunnage" type="number" step="0.05" min="1" max="3"></label>
+          </div>
+          <h3>Printed sender</h3>
+          <div class="grid" id="addrPrinted"></div>
+          <h3>Physical origin &amp; returns</h3>
+          <div class="grid" id="addrPhysical"></div>
+          <div class="row"><button id="saveSettingsBtn" class="primary">Save</button></div>
+        </div>
+        <div class="card">
+          <h2>Devices</h2>
+          <div id="devicesTable"></div>
+        </div>
+        <div class="card">
+          <h2>Factory cartons</h2>
+          <div id="cartonsTable"></div>
+        </div>
+        <div class="card">
+          <h2>Box inventory</h2>
+          <div id="boxesTable"></div>
+        </div>
+        <div class="card">
+          <h2>Confirmed packing rules</h2>
+          <p class="muted small">Rules you have tested by hand. They always win over computed fits.</p>
+          <div id="rulesTable"></div>
+          <h3>Saved mixed-device packing</h3>
+          <div id="mixedRulesTable"></div>
+        </div>
+        <div class="card">
+          <h2>Users</h2>
+          <div id="usersTable"></div>
+        </div>
+        </div>
+        <div id="notAdmin" class="card hidden"><p class="muted">Only an admin can change settings.</p></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,95 @@
+# BeWhere Shipping Center
+
+Private web app for quoting, packing and buying UPS/FedEx labels through Shippo, built for Safari on Mac and iPhone.
+
+**Do I need the Wix site?** No. This app runs on its own server. Until you connect a domain, use the free address the host gives you (e.g. `bewhere-shipping.onrender.com`). Connecting `ship.mooreinstalls.com` later takes one DNS record at Hostway. The Wix site and `www` are not touched.
+
+---
+
+## What it does
+
+| Area | Features |
+|---|---|
+| **Order intake** | Paste orders, attach several screenshots/photos/PDFs (iPhone HEIC photos are converted on the phone). A local parser reads labeled BeWhere fields; Claude reads everything else. Subscription fees, shipping charges and taxes are ignored. Missing address fields stay **empty and highlighted**: nothing is guessed. AI values that don't appear word-for-word in pasted text are flagged. |
+| **Address check** | Shippo address validation. A suggestion is only applied if you tap “Use suggestion”. |
+| **Packing calculator** (Pack tab + inside each shipment) | Manual quantities, mixed devices, Automatic / Factory-cartons / Regular-boxes modes, up to 3 box options per package with the best preselected, estimated packed weight, multiple packages, manual overrides, “Save as confirmed packing” (stores box and optional real weight). Uses only your box inventory and factory cartons. |
+| **Rates** | UPS and FedEx rates from **your own accounts only**. InXpress accounts, Shippo-managed accounts and any IDs in `SHIPPO_EXCLUDED_ACCOUNTS` are blocked. Cheapest/fastest tags, carrier preference. |
+| **Quotes** | Every rate check is saved as a quote. Open it later and buy; stale rates are refreshed and you are asked before paying a higher price. |
+| **Labels** | 4×6 PDF (or ZPL/PNG), multi-package, return labels, void/refund. Before buying you must confirm: weighed, measured, battery rules checked. |
+| **History** | Tracking numbers, carrier status refresh, search, CSV export. |
+| **Admin settings** | Devices (dimensions, weight, aliases, battery notes), boxes, factory cartons, packing rules, addresses, sender mode, carrier accounts and preference, label format, users (admin/shipper). No code edits needed. |
+| **Safety** | Starts in test mode. Live keys are refused while `SHIPPO_REQUIRE_TEST=true`. Even with a live key, live postage stays locked until an admin switches it on, and that switch only works after at least one successful test label. |
+
+## Security
+
+- API keys (Shippo, Anthropic) are server-side environment variables only. The browser never sees them.
+- Login: scrypt-hashed passwords, HttpOnly/Secure session cookie (30 days), lockout after 5 failed attempts, same-origin check on every change, HTTPS forced, strict Content-Security-Policy, `noindex`.
+- The built-in admin (`ADMIN_USERNAME` / `ADMIN_PASSWORD_HASH`) always works, so you can't lock yourself out. Add other people in Settings → Users.
+
+---
+
+## Hosting: low cost, updates without uploading files
+
+Recommended: **Render** + **GitHub** (≈ $7.25/month: Starter web service + 1 GB disk for the database).
+
+The code lives in a private GitHub repository. Render redeploys automatically on every change pushed there, so updates never mean downloading files or pasting HTML. Business data (devices, boxes, rules, addresses, users) is edited in the app and kept on the persistent disk.
+
+### One-time setup
+
+1. **GitHub**: create a private repository and push this folder to it.
+2. **Render**: New → Blueprint → pick the repository. `render.yaml` creates the service and disk.
+3. **Password**: on any computer with Node 22, run `npm run hash-password` in this folder and copy the `ADMIN_PASSWORD_HASH=…` line.
+4. **Render → Environment**: set
+   - `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`
+   - `SHIPPO_API_KEY`: your **test** key (`shippo_test_…`)
+   - `ANTHROPIC_API_KEY`: from console.anthropic.com (needed to read screenshots/PDFs; pasted labeled text works without it)
+   - optional `SHIPPO_EXCLUDED_ACCOUNTS`: InXpress account numbers / Shippo IDs to always block
+5. **Shippo dashboard → Carriers**: connect your own UPS and FedEx accounts (leave InXpress out).
+6. Open the app → **Settings → Carrier accounts → Load accounts**, tick your UPS and FedEx accounts, save.
+
+### Custom domain (when ready)
+
+1. Render → your service → Settings → Custom Domains → add `ship.mooreinstalls.com`.
+2. Hostway DNS → add record: **CNAME** `ship` → `bewhere-shipping.onrender.com` (use the exact target Render shows).
+3. Render issues the HTTPS certificate automatically. Wix keeps serving `mooreinstalls.com` / `www`.
+
+Add to iPhone home screen: open the site in Safari → Share → Add to Home Screen.
+
+### Going live checklist
+
+1. In test mode, buy test labels for: an outbound UPS, an outbound FedEx, a multi-package shipment and a return label. Print each one on the thermal printer.
+2. Check on the test labels which address prints as sender and which is used for returns (see the carrier notes below).
+3. Replace `SHIPPO_API_KEY` with the live key and remove `SHIPPO_REQUIRE_TEST` (Render redeploys).
+4. Settings → Mode → tick **Allow live postage purchases**.
+
+---
+
+## Carrier notes: separate printed sender and return address
+
+- Shippo shipments have an `address_return` field, separate from `address_from`. Shippo documents it for **USPS, FedEx and UPS** as the address for failed deliveries and returns ([Shippo returns docs](https://docs.goshippo.com/docs/shipments/returns.md)). The app sends Conshohocken as `address_from` (printed sender) and Douglassville as `address_return`.
+- **Verify in test mode**: what each carrier actually prints. One Shippo help article calls the return address “the one printed on your label” ([Shippo support](https://support.goshippo.com/hc/en-us/articles/360029276571)), so on some carrier/label combinations the Douglassville address may show as well.
+- **Rating origin**: rates are calculated from the printed sender ZIP (19428). Packages physically leave from 19518. Both are in the same region, but confirm with UPS/FedEx that a ship-from different from the pickup location is fine on your accounts. If not, switch Settings → “Printed sender” to *Douglassville for both*.
+- **Return labels** are created the way Shippo documents: keep our address as `address_from` and the customer as `address_to`, set `is_return`, and Shippo/the carrier swaps them. Don't swap them yourself.
+- **Batteries**: if devices ship with lithium batteries, add each device's battery note in Settings → Devices (shown at purchase time). The app does **not** set any dangerous-goods flags on labels. Confirm UPS/FedEx rules for batteries in equipment versus batteries shipped alone (e.g. BeBat), especially for air services.
+
+## Data to double-check
+
+- **BeSol+ dimensions** (6 × 4.5 × 2.5 in): 20 units by that size don't fit by volume in the 16 × 4 × 18 factory carton (117%), and 15 don't fit in 16 × 10 × 6 (105%). The size is probably the retail box rather than the device. Your confirmed rules still win, but correct the size in Settings so computed suggestions get better.
+- **BeMini factory carton weight** is TBD: weight is estimated and flagged until you enter it in Settings → Factory cartons.
+
+## Local development
+
+```bash
+npm install
+```
+```bash
+cp .env.example .env   # then fill in the values
+```
+```bash
+npm run dev
+```
+```bash
+npm test
+```
+
+Database: SQLite file in `DATA_DIR` (default `./data`). Back it up from the Render disk or by exporting CSV from History.
