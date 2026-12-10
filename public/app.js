@@ -558,6 +558,7 @@ function showLabel(s) {
     msg('ok', `${s.test_mode ? 'TEST label' : 'Label'} purchased: ${s.carrier} ${s.service} — ${money(s.amount, s.currency)}`),
     el('p', {}, 'Tracking: ', s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number),
     el('div', { class: 'row wrap' }, labelLinks(s),
+      el('button', { onclick: () => reship(s) }, 'Reship'),
       s.kind === 'outbound' ? el('button', { onclick: () => startReturnFor(s) }, 'Create return label') : null,
       el('button', { class: 'link', onclick: () => resetShip() }, 'New shipment')),
     el('p', { class: 'muted small' }, s.label_file_type === 'ZPLII'
@@ -674,19 +675,43 @@ async function loadHistory() {
           const r = await api('POST', `/api/shipments/${s.id}/track`);
           clear(trackOut).append(`${r.tracking.status}${r.tracking.details ? ' — ' + r.tracking.details : ''}${r.tracking.eta ? ' · ETA ' + new Date(r.tracking.eta).toLocaleDateString() : ''}`);
         }) }, 'Track'),
+        el('button', { onclick: () => reship(s) }, 'Reship'),
         s.kind === 'outbound' ? el('button', { onclick: () => startReturnFor(s) }, 'Return label') : null,
         el('button', { class: 'danger', onclick: (e) => busy(e.target, async () => {
           if (!confirm('Void this label and request a refund? Only do this if it has not been used.')) return;
           await api('POST', `/api/shipments/${s.id}/void`);
           loadHistory();
         }) }, 'Void'))
+      : s.status === 'voided' ? el('div', { class: 'row wrap' }, el('button', { onclick: () => reship(s) }, 'Reship'))
       : s.status === 'error' ? el('div', { class: 'row wrap' },
+        el('button', { onclick: () => reship(s) }, 'Try again'),
         el('button', { class: 'danger', onclick: async () => {
           if (!confirm('Delete this failed label attempt from history?')) return;
           await api('DELETE', `/api/shipments/${s.id}`);
           loadHistory();
         } }, 'Delete')) : null));
   }
+}
+
+// Reship: start a new shipment to the same address with the same devices and
+// boxes. Nothing is bought until rates are compared and a label is chosen.
+async function reship(s) {
+  await saveDraftNow().catch(() => {});
+  resetShip();
+  ship.kind = s.kind === 'return' ? 'return' : 'outbound';
+  setSegment($('#kindSeg'), 'kind', ship.kind);
+  renderRecipientTitle(); renderFromSummary();
+  fillRecipient(s.recipient);
+  $('#orderNumber').value = s.order_number || '';
+  ship.items = s.items?.length ? s.items.map((i) => ({ device: i.device || '', quantity: i.quantity || '' })) : [{ device: '', quantity: '' }];
+  ship.packages = (s.parcels || []).map((p) => ({
+    length: p.length, width: p.width, height: p.height, weight: p.weight, contents: p.contents || [],
+    weight_estimated: true, source: 'reship', notes: [`Same as the shipment of ${fmtDate(s.created_at)} — re-weigh before buying`], options: [],
+  }));
+  renderItems(); renderShipPackages();
+  showTab('ship');
+  $('#pageTitle').textContent = ship.kind === 'return' ? 'Return label (reship)' : 'Reship';
+  toast('Copied address, devices and boxes. Check them, then compare rates.', 5000);
 }
 
 async function startReturnFor(s) {
@@ -931,7 +956,8 @@ async function loadHome() {
       el('div', { class: 'top' },
         el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', el('strong', {}, `${s.kind === 'return' ? 'Return · ' : ''}${s.recipient.name || s.recipient.company}`)),
         el('span', { class: 'muted small' }, fmtDate(s.created_at))),
-      el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · ${s.carrier || ''} ${s.service || ''}${s.tracking_number ? ' · ' + s.tracking_number : ''}${s.test_mode ? ' · TEST' : ''}`)));
+      el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · ${s.carrier || ''} ${s.service || ''}${s.tracking_number ? ' · ' + s.tracking_number : ''}${s.test_mode ? ' · TEST' : ''}`),
+      el('div', { class: 'row wrap' }, el('button', { class: 'btn small', onclick: () => reship(s) }, 'Reship'))));
   }
 }
 
