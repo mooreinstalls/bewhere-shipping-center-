@@ -692,7 +692,7 @@ app.get('/api/shipments/:id/label', wrap(async (req, res) => {
     body = Buffer.concat(files.map((f) => Buffer.from(f.bytes)));
     type = 'application/octet-stream'; ext = 'zpl';
   }
-  const name = `${labelFileBase(s)}${urls.length > 1 ? ` (${urls.length} boxes)` : ''}.${ext}`;
+  const name = `${labelFileBase(s)}.${ext}`;
   if (req.query.view && type === 'application/pdf') res.set('Content-Disposition', `inline; filename="${name.replace(/"/g, '')}"`);
   else res.attachment(name);
   res.removeHeader('Content-Security-Policy'); // a PDF, not a page: let the browser's PDF viewer run
