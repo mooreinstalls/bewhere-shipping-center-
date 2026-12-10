@@ -12,6 +12,7 @@ import { hashPassword } from './src/password.js';
 import * as shippo from './src/shippo.js';
 import { suggestPackages, MODES } from './src/packing.js';
 import { parseLabeled, extractWithAI, finalize, aiAvailable, REQUIRED_ADDRESS_FIELDS } from './src/extract.js';
+import { extractText, getDocumentProxy } from 'unpdf';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -39,7 +40,7 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 app.get('/healthz', (_req, res) => res.json({ ok: true }));
-app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html', maxAge: '5m' }));
+app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html', maxAge: 0 }));
 
 // ---------- auth ----------
 app.post('/api/login', loginHandler);
@@ -325,18 +326,29 @@ app.post('/api/extract', upload.array('files', 12), wrap(async (req, res) => {
   const files = req.files || [];
   if (!text.trim() && !files.length) throw bad('Paste an order or attach files first.');
   const devices = listDevices();
-  const local = text ? parseLabeled(text, devices) : null;
+  // Read the text layer of PDFs so labeled orders work even without AI.
+  const pdfTexts = [];
+  for (const f of files.filter((x) => x.mimetype === 'application/pdf')) {
+    try {
+      const pdf = await getDocumentProxy(new Uint8Array(f.buffer));
+      const { text: t } = await extractText(pdf, { mergePages: true });
+      if (t?.trim()) pdfTexts.push(t);
+    } catch (e) { console.warn('PDF text extraction failed:', e.message); }
+  }
+  const allText = [text, ...pdfTexts].filter((t) => t && t.trim()).join('\n');
+  const local = allText ? parseLabeled(allText, devices) : null;
   let ai = null;
   let aiError = null;
   if (aiAvailable()) {
     try { ai = await extractWithAI(text, files, devices); } catch (e) { aiError = e.message; console.error('AI extraction failed', e); }
-  } else if (files.length) {
-    aiError = 'AI reading of screenshots/PDFs is not configured (ANTHROPIC_API_KEY). Type the details in.';
+  } else if (files.some((f) => f.mimetype !== 'application/pdf') || (files.length && !pdfTexts.length)) {
+    aiError = 'AI reading is not set up (ANTHROPIC_API_KEY), so photos/screenshots can’t be read. Type the details in.';
   }
-  const result = finalize({ local, ai, text, hadFiles: files.length > 0, devices });
+  const hasImages = files.some((f) => f.mimetype !== 'application/pdf') || (files.length > 0 && !pdfTexts.length);
+  const result = finalize({ local, ai, text: allText, hadFiles: hasImages, devices });
   if (aiError) result.warnings.unshift(aiError);
   db.prepare('INSERT INTO orders(created_at, order_number, raw_text, extraction, recipient, items) VALUES(?,?,?,?,?,?)')
-    .run(Date.now(), result.order_number, text, JSON.stringify({ ai, local }), JSON.stringify(result.recipient), JSON.stringify(result.items));
+    .run(Date.now(), result.order_number, allText.slice(0, 50_000), JSON.stringify({ ai, local }), JSON.stringify(result.recipient), JSON.stringify(result.items));
   res.json(result);
 }));
 

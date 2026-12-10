@@ -11,60 +11,139 @@ import { resolveDevice } from './packing.js';
 export const REQUIRED_ADDRESS_FIELDS = ['name', 'street1', 'city', 'state', 'zip', 'country'];
 const ADDRESS_FIELDS = ['name', 'company', 'street1', 'street2', 'city', 'state', 'zip', 'country', 'phone', 'email'];
 
-const IGNORE_RE = /\b(subscription|subscr\.?|monthly|annual plan|service plan|data plan|shipping|freight|delivery fee|handling|tax|vat|gst|subtotal|total|discount)\b/i;
 
 // ---------- 1. local labeled-field parser ----------
+// Reads "Label: value" lines exactly as written (BeWhere order emails/PDFs and
+// similar). It splits a one-line address only when it ends in "state ZIP";
+// anything it cannot split cleanly is left for a person to enter.
 const LABELS = {
-  order_number: ['order number', 'order #', 'order no', 'order id', 'order', 'po number', 'po #', 'po'],
-  name: ['ship to name', 'recipient name', 'recipient', 'contact name', 'attention', 'attn', 'name', 'ship to', 'customer name', 'full name'],
-  company: ['company name', 'company', 'business name', 'organization'],
-  street1: ['address line 1', 'address 1', 'street address', 'shipping address', 'street', 'address'],
-  street2: ['address line 2', 'address 2', 'suite', 'apt', 'unit'],
+  order_number: ['po', 'po#', 'po #', 'po number', 'po no', 'purchase order', 'order', 'order #', 'order#', 'order number', 'order no', 'order id'],
+  name: ['customer contact name', 'contact name', 'ship to name', 'ship to contact', 'recipient name', 'recipient', 'attention', 'attn', 'name', 'full name'],
+  company: ['customer name', 'customer', 'company', 'company name', 'business name', 'organization', 'ship to company'],
+  phone: ['customer contact cell', 'customer contact phone', 'contact cell', 'contact phone', 'phone', 'phone number', 'cell', 'mobile', 'telephone', 'tel'],
+  email: ['customer contact email', 'contact email', 'email', 'email address', 'e-mail'],
+  full_address: ['shipping address', 'ship to address', 'ship to', 'delivery address', 'ship address'],
+  street1: ['address', 'address 1', 'address line 1', 'street', 'street address'],
+  street2: ['address 2', 'address line 2', 'suite', 'apt', 'unit'],
   city: ['city', 'town'],
-  state: ['state/province', 'state', 'province', 'region'],
-  zip: ['zip code', 'zip/postal code', 'postal code', 'postcode', 'zip'],
+  state: ['state', 'state/province', 'province', 'region'],
+  zip: ['zip', 'zip code', 'zip/postal code', 'postal code', 'postcode'],
   country: ['country'],
-  phone: ['phone number', 'telephone', 'phone', 'mobile', 'tel'],
-  email: ['email address', 'e-mail', 'email'],
 };
+const LABEL_TO_FIELD = new Map();
+for (const [field, names] of Object.entries(LABELS)) for (const n of names) LABEL_TO_FIELD.set(n, field);
+const normLabel = (s) => s.toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9#/ ]/g, ' ').replace(/\s+/g, ' ').trim();
+
+const US_STATES = {
+  alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA', colorado: 'CO', connecticut: 'CT', delaware: 'DE',
+  'district of columbia': 'DC', florida: 'FL', georgia: 'GA', hawaii: 'HI', idaho: 'ID', illinois: 'IL', indiana: 'IN', iowa: 'IA',
+  kansas: 'KS', kentucky: 'KY', louisiana: 'LA', maine: 'ME', maryland: 'MD', massachusetts: 'MA', michigan: 'MI', minnesota: 'MN',
+  mississippi: 'MS', missouri: 'MO', montana: 'MT', nebraska: 'NE', nevada: 'NV', 'new hampshire': 'NH', 'new jersey': 'NJ',
+  'new mexico': 'NM', 'new york': 'NY', 'north carolina': 'NC', 'north dakota': 'ND', ohio: 'OH', oklahoma: 'OK', oregon: 'OR',
+  pennsylvania: 'PA', 'rhode island': 'RI', 'south carolina': 'SC', 'south dakota': 'SD', tennessee: 'TN', texas: 'TX', utah: 'UT',
+  vermont: 'VT', virginia: 'VA', washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI', wyoming: 'WY', 'puerto rico': 'PR',
+};
+const STATE_CODES = new Set(Object.values(US_STATES));
+/** "Ga" → "GA", "Georgia" → "GA"; anything else returned unchanged. */
+export function normalizeState(s) {
+  const t = String(s || '').trim().replace(/\.$/, '');
+  if (STATE_CODES.has(t.toUpperCase()) && t.length === 2) return t.toUpperCase();
+  return US_STATES[t.toLowerCase()] || t;
+}
+
+/** Splits "street[, street2], city, state[,] ZIP[, USA]" — or returns null. */
+export function splitAddress(value) {
+  let v = String(value || '').trim().replace(/\s+/g, ' ').replace(/[.;]$/, '');
+  let country = '';
+  const c = v.match(/,?\s*(USA|U\.S\.A\.|US|United States(?: of America)?)$/i);
+  if (c) { country = 'US'; v = v.slice(0, c.index).trim(); }
+  const m = v.match(/^(.*),\s*([^,]+?)\s*,?\s+([A-Za-z][A-Za-z .]*?)\s*,?\s*(\d{5}(?:-\d{4})?)$/)
+    || v.match(/^(.*),\s*([^,]+?)\s*,\s*([A-Za-z][A-Za-z .]*?)\s*,?\s*(\d{5}(?:-\d{4})?)$/);
+  if (!m) return null;
+  const state = normalizeState(m[3]);
+  if (!STATE_CODES.has(state)) return null;
+  const streetParts = m[1].split(',').map((x) => x.trim()).filter(Boolean);
+  if (!streetParts.length) return null;
+  return {
+    street1: streetParts[0], street2: streetParts.slice(1).join(', '),
+    city: m[2].trim(), state, zip: m[4], country,
+  };
+}
+
+const IGNORE_RE = /\b(subscription|subscr\.?|monthly fee|annual plan|service plan|data plan|shipping(?! ?(?:address|to\b|contact|method|instructions))|freight|delivery fee|handling|sales tax|tax|vat|gst|subtotal|total|discount)\b/i;
+const DEVICE_LABEL_RE = /device|sku|product|item|qty|quantity|hardware|model/i;
+
+function findQuantity(value) {
+  const v = String(value);
+  return v.match(/\((\d{1,4})\)/)?.[1]                    // "(2)"
+    || v.match(/(?:qty|quantity)\s*[:#=]?\s*(\d{1,4})/i)?.[1] // "Qty: 2"
+    || v.match(/(\d{1,4})\s*[x×]\s/i)?.[1]                 // "2 x BeMini"
+    || v.match(/[x×]\s*(\d{1,4})\b/i)?.[1]                 // "BeMini x2"
+    || v.match(/^\s*(\d{1,4})\s+\D/)?.[1]                  // "2 BeMini"
+    || null;
+}
+
+function findDevice(text, devices) {
+  const lower = String(text).toLowerCase();
+  let best = null;
+  for (const d of devices) {
+    for (const n of [d.code, ...(d.aliases || [])]) {
+      const nl = n.toLowerCase();
+      const i = lower.indexOf(nl);
+      if (i === -1) continue;
+      const before = lower[i - 1];
+      if (before && /[a-z0-9]/.test(before)) continue; // part of a longer word
+      if (!best || nl.length > best.len) best = { device: d.code, len: nl.length };
+    }
+  }
+  return best?.device || null;
+}
 
 export function parseLabeled(text, devices) {
   const recipient = {};
   let order_number = '';
   const items = [];
   const ignored = [];
+  const notes = [];
   for (const rawLine of String(text || '').split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
-    const m = line.match(/^([A-Za-z][A-Za-z0-9 #/.\-]{0,40}?)\s*[:\t]\s*(.+)$/);
-    if (m) {
-      const label = m[1].toLowerCase().replace(/\s+/g, ' ').trim();
-      const value = m[2].trim();
-      let matched = false;
-      for (const [field, names] of Object.entries(LABELS)) {
-        if (names.includes(label)) {
-          if (field === 'order_number') { if (!order_number) order_number = value; } else if (!recipient[field]) recipient[field] = value;
-          matched = true;
-          break;
-        }
+
+    // "PO# - ABC123" / "PO: ABC123"
+    const po = line.match(/^(?:P\.?O\.?\s*(?:#|number|no\.?)?|order\s*(?:#|number|no\.?))\s*[-:]\s*(\S.*)$/i);
+    if (po) { if (!order_number) order_number = po[1].trim(); continue; }
+
+    const m = line.match(/^([^:]{1,70}?)\s*:\s*(.+)$/);
+    const label = m ? normLabel(m[1]) : '';
+    const value = m ? m[2].trim() : line;
+    const field = m ? LABEL_TO_FIELD.get(label) : undefined;
+
+    if (field) {
+      if (field === 'order_number') { if (!order_number) order_number = value; continue; }
+      if (field === 'full_address') {
+        const parts = splitAddress(value);
+        if (parts) { for (const [k, v] of Object.entries(parts)) if (v && !recipient[k]) recipient[k] = v; }
+        else { if (!recipient.street1) recipient.street1 = value; notes.push(`Could not split the address “${value}” — check street, city, state and ZIP.`); }
+        continue;
       }
-      if (matched) continue;
+      if (field === 'state') { if (!recipient.state) recipient.state = normalizeState(value); continue; }
+      if (field === 'email') { const e = value.match(/[^\s<>()]+@[^\s<>()]+\.[a-z]{2,}/i); if (!recipient.email && e) recipient.email = e[0]; continue; }
+      if (!recipient[field]) recipient[field] = value;
+      continue;
     }
-    if (IGNORE_RE.test(line)) { ignored.push(line); continue; }
-    // Device lines: "3 x BeSol+", "BeSol+ x3", "B4 BeTen+ ... Qty: 2", "BeMini (5)"
-    for (const d of devices) {
-      const names = [d.code, ...(d.aliases || [])].sort((a, b) => b.length - a.length);
-      const hit = names.find((n) => line.toLowerCase().includes(n.toLowerCase()));
-      if (!hit) continue;
-      const qty = line.match(/(?:qty|quantity)\s*[:#]?\s*(\d+)/i)?.[1]
-        || line.match(/(\d+)\s*[x×]\s*/i)?.[1]
-        || line.match(/[x×]\s*(\d+)/i)?.[1]
-        || line.match(/\((\d+)\)/)?.[1];
-      items.push({ product_text: line, device: d.code, quantity: qty ? Number(qty) : null });
-      break;
+
+    // Device lines: labeled ("Device Type/ SKU / Qty: BeMini (2)") or free ("3 x BeSol+").
+    const scope = m && DEVICE_LABEL_RE.test(label) ? value : line;
+    const device = findDevice(scope, devices);
+    if (device && !(m && !DEVICE_LABEL_RE.test(label) && label.length > 25)) {
+      if (IGNORE_RE.test(line) && !m) { ignored.push(line); continue; }
+      const qty = findQuantity(scope);
+      items.push({ product_text: line, device, quantity: qty ? Number(qty) : null });
+      continue;
     }
+    if (IGNORE_RE.test(line)) ignored.push(line);
   }
-  return { order_number, recipient, items, ignored_lines: ignored };
+  return { order_number, recipient, items, ignored_lines: ignored, notes };
 }
 
 // ---------- 2. Claude extraction ----------
@@ -122,7 +201,9 @@ export async function extractWithAI(text, files, devices) {
       : 'Extract the order from the attached files.',
   });
 
-  const response = await client.beta.messages.parse({
+  let response;
+  try {
+    response = await client.beta.messages.parse({
     model: process.env.ANTHROPIC_MODEL || 'claude-opus-5-5',
     max_tokens: 16000,
     betas: ['server-side-fallback-2026-07-01'],
@@ -130,7 +211,18 @@ export async function extractWithAI(text, files, devices) {
     output_config: { effort: 'medium', format: betaZodOutputFormat(buildSchema(devices.map((d) => d.code))) },
     system: SYSTEM,
     messages: [{ role: 'user', content }],
-  });
+    });
+  } catch (e) {
+    if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) {
+      throw new Error('AI reading is off: the ANTHROPIC_API_KEY on the server was rejected. Create a key at console.anthropic.com → API Keys (it starts with sk-ant-api) and replace it in Render → Environment.');
+    }
+    if (e instanceof Anthropic.RateLimitError) throw new Error('AI reading is busy right now. Try again in a minute.');
+    if (e instanceof Anthropic.BadRequestError && /credit|billing/i.test(e.message)) {
+      throw new Error('AI reading is off: the Anthropic account has no credit. Add credit at console.anthropic.com → Billing.');
+    }
+    if (e instanceof Anthropic.APIConnectionError) throw new Error('Could not reach the AI service. Try again.');
+    throw new Error(`AI reading failed (${e.status || 'error'}). The fields below come from the text only.`);
+  }
   if (response.stop_reason === 'refusal') throw new Error('The AI declined to read this order. Enter it manually.');
   if (!response.parsed_output) throw new Error('The AI response could not be read. Enter the order manually.');
   return response.parsed_output;
@@ -174,7 +266,7 @@ export function finalize({ local, ai, text, hadFiles, devices }) {
 
   const missing = new Set(REQUIRED_ADDRESS_FIELDS.filter((f) => !recipient[f]));
   for (const m of ai?.missing_fields || []) if (ADDRESS_FIELDS.includes(m) && !recipient[m]) missing.add(m);
-  const warnings = [...(ai?.warnings || [])];
+  const warnings = [...(local?.notes || []), ...(ai?.warnings || [])];
   if (autoCountry) warnings.push('Country was not written; set to US because a US state code and 5-digit ZIP were given — confirm.');
   if (unverified.length) warnings.push(`Not found word-for-word in the pasted text — confirm: ${unverified.join(', ')}`);
   if (items.some((i) => !i.device)) warnings.push('Some products were not recognized as a BeWhere device.');
