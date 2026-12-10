@@ -15,7 +15,7 @@ function el(tag, attrs = {}, ...children) {
     else if (k === 'checked') e.checked = !!v;
     else e.setAttribute(k, v === true ? '' : v);
   }
-  for (const c of children.flat()) {
+  for (const c of children.flat(Infinity)) {
     if (c == null || c === false) continue;
     e.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
@@ -94,26 +94,53 @@ async function start() {
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
   renderMode();
+  $('#userName').textContent = `Signed in as ${cfg.user.username}`;
   renderRecipientTitle();
   if (!ship.items.length) ship.items = [{ device: '', quantity: '' }];
   renderItems();
   renderShipPackages();
   renderCalcQty();
   renderFromSummary();
+  renderSummary();
+  showTab('home');
 }
 
 function renderMode() {
   const b = $('#modeBadge');
-  if (!cfg.shippo_configured) { b.textContent = 'SHIPPO NOT SET UP'; b.className = 'badge test'; }
-  else if (cfg.test_mode) { b.textContent = 'TEST MODE'; b.className = 'badge test'; }
-  else { b.textContent = cfg.live_purchases_enabled ? 'LIVE' : 'LIVE (LOCKED)'; b.className = 'badge live'; }
+  const banner = $('#modeBanner');
+  banner.classList.remove('hidden', 'live');
+  if (!cfg.shippo_configured) {
+    b.textContent = 'Not connected'; b.className = 'pill test';
+    banner.textContent = 'Shippo is not connected yet, so rates and labels are unavailable. Packing and order reading still work.';
+  } else if (cfg.test_mode) {
+    b.textContent = 'Test mode'; b.className = 'pill test';
+    banner.textContent = 'Test mode: labels are free samples and cannot be used to ship.';
+  } else if (!cfg.live_purchases_enabled) {
+    b.textContent = 'Live (locked)'; b.className = 'pill live';
+    banner.textContent = 'Live key connected, but live postage is still switched off in Settings.';
+  } else {
+    b.textContent = 'Live'; b.className = 'pill live';
+    banner.classList.add('hidden');
+  }
 }
 
 // ======================= tabs =======================
-$$('.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+const TITLES = { home: 'Home', ship: 'New shipment', pack: 'Packing calculator', quotes: 'Saved quotes', history: 'Shipment history', settings: 'Settings' };
+$$('.nav button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+$$('[data-go]').forEach((b) => b.addEventListener('click', () => {
+  const go = b.dataset.go;
+  if (go === 'return' || go === 'ship') {
+    ship.kind = go === 'return' ? 'return' : 'outbound';
+    setSegment($('#kindSeg'), 'kind', ship.kind);
+    renderRecipientTitle(); renderFromSummary(); renderSummary();
+    showTab('ship');
+  } else showTab(go);
+}));
 function showTab(name) {
-  $$('.tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === name));
+  $$('.nav button').forEach((x) => x.classList.toggle('active', x.dataset.tab === name));
   $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== `tab-${name}`));
+  $('#pageTitle').textContent = name === 'ship' && ship.kind === 'return' ? 'Return label' : TITLES[name];
+  if (name === 'home') loadHome();
   if (name === 'quotes') loadQuotes();
   if (name === 'history') loadHistory();
   if (name === 'settings') renderSettings();
@@ -131,17 +158,27 @@ function setSegment(root, attr, value) {
 }
 
 // ======================= SHIP: order intake =======================
-segment($('#kindSeg'), 'kind', (k) => { ship.kind = k; resetRates(); renderRecipientTitle(); renderFromSummary(); });
+segment($('#kindSeg'), 'kind', (k) => { ship.kind = k; resetRates(); renderRecipientTitle(); renderFromSummary(); $('#pageTitle').textContent = k === 'return' ? 'Return label' : 'New shipment'; });
 function renderRecipientTitle() {
-  $('#recipientTitle').textContent = ship.kind === 'return' ? 'Customer (label ships from here back to BeWhere)' : 'Ship to';
+  $('#recipientTitle').textContent = ship.kind === 'return' ? 'Customer (the label brings the package back to BeWhere)' : 'Ship to';
 }
 
-$('#orderFiles').addEventListener('change', async (e) => {
-  for (const f of e.target.files) {
+async function addFiles(list) {
+  for (const f of list) {
     try { ship.files.push(await prepareFile(f)); } catch (err) { toast(`${f.name}: ${err.message}`); }
   }
-  e.target.value = '';
   renderFiles();
+}
+$('#orderFiles').addEventListener('change', async (e) => { await addFiles([...e.target.files]); e.target.value = ''; });
+const dz = $('#dropzone');
+['dragenter', 'dragover'].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('over'); }));
+['dragleave', 'drop'].forEach((ev) => dz.addEventListener(ev, () => dz.classList.remove('over')));
+dz.addEventListener('drop', (e) => { e.preventDefault(); addFiles([...e.dataTransfer.files]); });
+// Paste a screenshot straight from the clipboard (Windows: Win+Shift+S, Mac: Cmd+Ctrl+Shift+4).
+document.addEventListener('paste', (e) => {
+  if ($('#tab-ship').classList.contains('hidden')) return;
+  const imgs = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
+  if (imgs.length) { e.preventDefault(); addFiles(imgs); toast('Screenshot added'); }
 });
 
 /** Images (incl. iPhone HEIC) → JPEG ≤2000px via canvas; PDFs pass through. */
@@ -230,7 +267,7 @@ function readRecipient() {
   for (const f of ADDRESS_FIELDS) r[f] = $(`#recipientForm [data-f="${f}"]`).value.trim();
   return r;
 }
-$('#recipientForm').addEventListener('input', (e) => { e.target.classList.remove('missing', 'unverified'); resetRates(); });
+$('#recipientForm').addEventListener('input', (e) => { e.target.classList.remove('missing', 'unverified'); resetRates(); renderSummary(); });
 
 $('#validateBtn').addEventListener('click', (e) => busy(e.target, async () => {
   const box = clear($('#validateMsgs'));
@@ -262,10 +299,11 @@ function renderItems() {
   ship.items.forEach((it, i) => {
     box.append(el('div', { class: 'itemrow' },
       el('label', {}, it.product_text ? `From order: “${it.product_text}”` : 'Device',
-        deviceSelect(it.device, (e) => { it.device = e.target.value; resetRates(); })),
-      el('label', {}, 'Qty', el('input', { type: 'number', min: 1, inputmode: 'numeric', value: it.quantity ?? '', oninput: (e) => { it.quantity = e.target.value; resetRates(); } })),
+        deviceSelect(it.device, (e) => { it.device = e.target.value; resetRates(); renderSummary(); })),
+      el('label', {}, 'Qty', el('input', { type: 'number', min: 1, inputmode: 'numeric', value: it.quantity ?? '', oninput: (e) => { it.quantity = e.target.value; resetRates(); renderSummary(); } })),
       el('button', { class: 'x', 'aria-label': 'Remove', onclick: () => { ship.items.splice(i, 1); renderItems(); } }, '×')));
   });
+  renderSummary();
 }
 $('#addItemBtn').addEventListener('click', () => { ship.items.push({ device: '', quantity: '' }); renderItems(); });
 segment($('#shipModeSeg'), 'mode', (m) => { ship.mode = m; });
@@ -282,7 +320,8 @@ async function suggestShipPackages() {
   resetRates();
 }
 function renderShipPackages() {
-  renderPackageEditor($('#packagesList'), ship.packages, () => { resetRates(); }, () => renderShipPackages());
+  renderPackageEditor($('#packagesList'), ship.packages, () => { resetRates(); renderSummary(); }, () => renderShipPackages());
+  renderSummary();
 }
 $('#addPkgBtn').addEventListener('click', () => {
   ship.packages.push(blankPackage());
@@ -297,7 +336,7 @@ function contentsText(p) {
 
 function renderPackageEditor(root, packages, onChange, rerender) {
   clear(root);
-  if (!packages.length) { root.append(el('p', { class: 'muted' }, 'No packages yet.')); return; }
+  if (!packages.length) { root.append(el('div', { class: 'empty' }, 'No packages yet.')); return; }
   packages.forEach((p, idx) => {
     const numInput = (key, label) => el('label', {}, label, el('input', {
       type: 'number', step: '0.1', min: '0', inputmode: 'decimal', value: p[key] ?? '',
@@ -387,6 +426,7 @@ function resetRates() {
   $('#rateActions').classList.add('hidden');
   $('#verifyBox').classList.add('hidden');
   ['#vWeight', '#vDims', '#vBattery'].forEach((s) => { $(s).checked = false; });
+  renderSummary();
 }
 
 $('#rateBtn').addEventListener('click', (e) => busy(e.target, async () => {
@@ -429,6 +469,7 @@ function showShipmentRates(s) {
     radio.addEventListener('change', () => {
       ship.selectedRate = r.object_id;
       $$('.rate', box).forEach((x) => x.classList.toggle('sel', x === row));
+      renderSummary();
     });
     box.append(row);
   }
@@ -436,6 +477,7 @@ function showShipmentRates(s) {
   $('#rateActions').classList.remove('hidden');
   $('#verifyBox').classList.remove('hidden');
   renderBatteryInfo(s);
+  renderSummary();
 }
 
 function renderBatteryInfo(s) {
@@ -494,9 +536,10 @@ function showLabel(s) {
       el('button', { class: 'link', onclick: () => resetShip() }, 'New shipment')),
     el('p', { class: 'muted small' }, s.label_file_type === 'ZPLII'
       ? 'ZPL file: send it to the Zebra printer (it will not display in Safari).'
-      : 'In Safari: open the label, tap Share → Print (iPhone) or ⌘P (Mac), choose the 4×6 thermal printer and 100% scale.'));
+      : 'Open the label, then print: Ctrl+P on Windows (Edge/Chrome), ⌘P on Mac, or Share → Print on iPhone. Choose the 4×6 thermal printer, paper size 4×6, scale 100% / “Actual size”.'));
   $('#rateActions').classList.add('hidden');
   $('#verifyBox').classList.add('hidden');
+  renderSummary(s);
   card.scrollIntoView({ behavior: 'smooth' });
 }
 
@@ -529,7 +572,7 @@ function renderCalc() {
 function updateCalcTotal() {
   const w = calc.packages.reduce((s, p) => s + (Number(p.weight) || 0), 0);
   const est = calc.packages.some((p) => p.weight_estimated);
-  $('#calcTotal').textContent = calc.packages.length ? `— ${calc.packages.length} package(s), ${w.toFixed(1)} lb${est ? ' (estimated)' : ''}` : '';
+  $('#calcTotal').textContent = calc.packages.length ? `${calc.packages.length} package(s), ${w.toFixed(1)} lb${est ? ' (estimated)' : ''}` : '';
 }
 $('#calcToShip').addEventListener('click', () => {
   if (!calc.packages.length) return toast('Calculate packages first.');
@@ -546,7 +589,8 @@ $('#calcToShip').addEventListener('click', () => {
 async function loadQuotes() {
   const box = clear($('#quotesList'));
   const list = await api('GET', '/api/shipments?status=quote');
-  if (!list.length) { box.append(el('p', { class: 'muted' }, 'No saved quotes.')); return; }
+  setQuoteCount(list.length);
+  if (!list.length) { box.append(el('div', { class: 'empty' }, 'No saved quotes. Every rate check is saved here automatically.')); return; }
   for (const s of list) {
     const cheapest = s.rates?.length ? s.rates.reduce((a, b) => (Number(a.amount) <= Number(b.amount) ? a : b)) : null;
     box.append(el('div', { class: 'list-item' },
@@ -584,7 +628,7 @@ async function loadHistory() {
   const q = $('#historySearch').value.trim();
   const list = (await api('GET', `/api/shipments?q=${encodeURIComponent(q)}`)).filter((s) => s.status !== 'quote');
   const box = clear($('#historyList'));
-  if (!list.length) { box.append(el('p', { class: 'muted' }, 'No shipments yet.')); return; }
+  if (!list.length) { box.append(el('div', { class: 'empty' }, q ? 'Nothing matches that search.' : 'No shipments yet. Labels you buy show up here.')); return; }
   for (const s of list) {
     const trackOut = el('div', { class: 'small muted' });
     box.append(el('div', { class: 'list-item' },
@@ -792,3 +836,60 @@ async function renderUsers() {
 
 // ======================= boot =======================
 start().catch((e) => { console.error(e); showLogin(); });
+
+// ======================= SUMMARY (ship screen) =======================
+function renderSummary(purchased) {
+  const r = readRecipient();
+  const dl = clear($('#summaryList'));
+  const add = (k, ...v) => dl.append(el('dt', {}, k), el('dd', {}, ...v));
+  const addr = [r.name, r.company, r.street1, r.street2, [r.city, r.state, r.zip].filter(Boolean).join(' ')].filter(Boolean);
+  add(ship.kind === 'return' ? 'Customer' : 'Ship to', addr.length ? addr.map((l, i) => [i ? el('br') : null, l]) : el('span', { class: 'muted' }, 'Not entered yet'));
+  const items = ship.items.filter((i) => i.device && Number(i.quantity) > 0);
+  add('Devices', items.length ? items.map((i) => `${i.quantity} × ${i.device}`).join(', ') : el('span', { class: 'muted' }, 'None yet'));
+  const w = ship.packages.reduce((t, p) => t + (Number(p.weight) || 0), 0);
+  const est = ship.packages.some((p) => p.weight_estimated);
+  add('Packages', ship.packages.length ? `${ship.packages.length} · ${w.toFixed(1)} lb${est ? ' (estimated)' : ''}` : el('span', { class: 'muted' }, 'None yet'));
+  const rate = purchased?.selected_rate || ship.shipment?.rates?.find((x) => x.object_id === ship.selectedRate);
+  if (rate) add(purchased ? 'Purchased' : 'Selected rate', el('div', {}, `${rate.carrier} ${rate.service}`), el('div', { class: 'total' }, money(rate.amount, rate.currency)));
+  // step completion marks
+  const req = ['name', 'street1', 'city', 'state', 'zip', 'country'];
+  $('#step1').classList.toggle('done', !!(r.name || items.length));
+  $('#step2').classList.toggle('done', req.every((f) => r[f]));
+  $('#step3').classList.toggle('done', items.length > 0);
+  $('#step4').classList.toggle('done', ship.packages.length > 0 && ship.packages.every((p) => Number(p.length) > 0 && Number(p.weight) > 0));
+  $('#step5').classList.toggle('done', !!rate);
+}
+
+// ======================= HOME =======================
+function setQuoteCount(n) {
+  const c = $('#quoteCount');
+  c.textContent = n;
+  c.classList.toggle('hidden', !n);
+}
+async function loadHome() {
+  const h = new Date().getHours();
+  $('#greeting').textContent = `${h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'}, ${cfg.user.username}. What are we shipping?`;
+  let list = [];
+  try { list = await api('GET', '/api/shipments'); } catch { return; }
+  const now = Date.now();
+  const startToday = new Date(); startToday.setHours(0, 0, 0, 0);
+  const startMonth = new Date(); startMonth.setDate(1); startMonth.setHours(0, 0, 0, 0);
+  const bought = list.filter((s) => s.status === 'purchased');
+  const quotes = list.filter((s) => s.status === 'quote');
+  setQuoteCount(quotes.length);
+  const today = bought.filter((s) => s.created_at >= startToday.getTime()).length;
+  const week = bought.filter((s) => now - s.created_at < 7 * 86400_000).length;
+  const spend = bought.filter((s) => s.created_at >= startMonth.getTime() && !s.test_mode).reduce((t, s) => t + Number(s.amount || 0), 0);
+  const stat = (n, label) => el('div', { class: 'stat' }, el('b', {}, n), el('span', {}, label));
+  clear($('#stats')).append(stat(today, 'Labels today'), stat(week, 'Labels last 7 days'), stat(quotes.length, 'Open quotes'), stat(money(spend), 'Postage this month'));
+  const box = clear($('#recentList'));
+  const recent = list.filter((s) => s.status === 'purchased' || s.status === 'voided').slice(0, 6);
+  if (!recent.length) { box.append(el('div', { class: 'empty' }, 'No shipments yet. Start with “New shipment”.')); return; }
+  for (const s of recent) {
+    box.append(el('div', { class: 'list-item' },
+      el('div', { class: 'top' },
+        el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', el('strong', {}, `${s.kind === 'return' ? 'Return · ' : ''}${s.recipient.name || s.recipient.company}`)),
+        el('span', { class: 'muted small' }, fmtDate(s.created_at))),
+      el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · ${s.carrier || ''} ${s.service || ''}${s.tracking_number ? ' · ' + s.tracking_number : ''}${s.test_mode ? ' · TEST' : ''}`)));
+  }
+}
