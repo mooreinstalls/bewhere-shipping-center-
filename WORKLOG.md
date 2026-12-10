@@ -1,0 +1,15 @@
+# Work log
+
+For reference only. One line per change, from the saved changes on GitHub.
+Times are Eastern (UTC−5). Time spent outside these saves (planning, testing,
+your setup in Render / Shippo / Anthropic) is not shown.
+
+| Date | Time (ET) | Change |
+|---|---|---|
+| 2026-12-09 | 9:17 PM | First full version: login, order reading, packing, Shippo rates/labels, quotes, history, settings |
+| 2026-12-09 | 9:48 PM | One-time admin password setup page |
+| 2026-12-09 | 10:14 PM | Redesign for office staff (Windows, Mac, iPhone) |
+| 2026-12-09 | 10:17 PM | Read BeWhere order PDFs without AI; clearer AI key errors |
+| 2026-12-09 | 10:34 PM | Allow Shippo's own UPS/FedEx accounts for rates |
+| 2026-12-09 | 10:38 PM | Drafts folder (auto-save); retry when UPS/FedEx are busy |
+| 2026-12-09 | 10:50 PM | Added this work log |
