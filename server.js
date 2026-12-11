@@ -564,14 +564,17 @@ async function refreshTracking(s) {
   return { shipment: updateShipment(s.id, patch), tracking: t };
 }
 
-// Every hour, refresh tracking for labels still on their way (last 45 days),
-// so "Delayed" shows up without anyone clicking Track.
+// Refresh tracking for labels still on their way (last 45 days) about once a
+// day each. Shippo charges 2¢ per tracking check, so this stays light: a
+// package is looked up only if its last check is 20+ hours old. "Delayed" is
+// worked out from the due date, so it shows up on time even between checks.
+// Staff can always click Track for an up-to-the-minute status.
 async function refreshOpenTracking() {
   if (!shippo.shippoKey()) return;
   const rows = db.prepare(`SELECT id FROM shipments WHERE status='purchased' AND tracking_number IS NOT NULL
     AND COALESCE(tracking_status,'') NOT IN ('DELIVERED','RETURNED','FAILURE')
     AND created_at > ? AND COALESCE(tracking_updated_at,0) < ? ORDER BY tracking_updated_at LIMIT 60`)
-    .all(Date.now() - 45 * 86400_000, Date.now() - 2 * 3600_000);
+    .all(Date.now() - 45 * 86400_000, Date.now() - 20 * 3600_000);
   for (const { id } of rows) {
     try { await refreshTracking(getShipment(id)); } catch (e) { console.warn(`tracking refresh #${id}: ${e.message}`); }
   }

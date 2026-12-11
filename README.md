@@ -93,3 +93,16 @@ npm test
 ```
 
 Database: SQLite file in `DATA_DIR` (default `./data`). Back it up from the Render disk or by exporting CSV from History.
+
+## Shippo API costs (API Starter plan, from Shippo's pricing page, Dec 2026)
+
+| What | Cost | When this app uses it |
+|---|---|---|
+| Label | 30 free/month, then 7¢ | Each box of a bought label |
+| Rate request | 1¢ | Each **Compare rates**; re-pricing a quote older than 1 h when opened, or 6 h at purchase |
+| Tracking | 2¢ per check | Automatic once a day per package in transit (up to 45 days); each **Track** click |
+| US address check | 2¢ (non-US 8¢) | Only when **Check address** is clicked |
+| Delivery date estimate | 3¢ | Not used — arrival dates are calculated in the app |
+| Insurance | 1.25% of value + shipping (US) | Not used |
+
+Postage itself is billed by the carrier account used (your UPS/FedEx account, or Shippo's).
