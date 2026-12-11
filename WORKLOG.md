@@ -26,3 +26,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-10 | 12:06 AM | Packages are suggested automatically as soon as devices are entered or an order is read |
 | 2026-12-10 | 12:09 AM | Label file name no longer adds "(2 boxes)" |
 | 2026-12-10 | 10:39 PM | Staff sign in with name + 4-digit PIN (last 4 of cell); admins keep username + password; PIN lockouts |
+| 2026-12-10 | 10:41 PM | New look matching BeWhere SOMS: light blue sidebar, purple accent, soft tiles, name badge (logo unchanged) |

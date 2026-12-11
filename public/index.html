@@ -74,8 +74,9 @@
         <button data-tab="settings"><svg class="ico"><use href="#i-settings"/></svg><span>Settings</span></button>
       </nav>
       <div class="sidebar-foot">
-        <div id="userName" class="user"></div>
-        <button id="logoutBtn" class="btn ghost small">Sign out</button>
+        <div class="avatar" id="userAvatar"></div>
+        <div class="who"><b id="userName"></b><span id="userRole"></span></div>
+        <button id="logoutBtn" class="btn ghost small" title="Sign out">Sign out</button>
       </div>
     </aside>
 
@@ -84,6 +85,7 @@
       <header class="pagehead">
         <h1 id="pageTitle">Home</h1>
         <span id="modeBadge" class="pill"></span>
+        <button id="mobileUser" class="avatar mobile-only" title="Sign out"></button>
       </header>
 
       <main>

@@ -24,7 +24,7 @@ function el(tag, attrs = {}, ...children) {
 }
 const clear = (node) => { node.replaceChildren(); return node; };
 const msg = (kind, text) => el('div', { class: `msg ${kind}` }, text);
-const money = (a, c = 'USD') => (c === 'USD' ? `$${Number(a).toFixed(2)}` : `${a} ${c}`);
+const money = (a, c) => (!c || c === 'USD' ? `$${Number(a).toFixed(2)}` : `${a} ${c}`);
 const fmtDate = (ms) => new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const dimsTxt = (p) => `${p.length}×${p.width}×${p.height}`;
 
@@ -135,6 +135,7 @@ $('#loginForm').addEventListener('submit', async (e) => {
     await start();
   } catch (err) { $('#loginError').textContent = err.message; }
 });
+$('#mobileUser').addEventListener('click', () => { if (confirm(`Signed in as ${cfg?.user.username}. Sign out?`)) $('#logoutBtn').click(); });
 $('#logoutBtn').addEventListener('click', async () => {
   try { await saveDraftNow(); } catch { /* still sign out */ }
   await api('POST', '/api/logout'); location.reload();
@@ -153,7 +154,10 @@ async function start() {
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
   renderMode();
-  $('#userName').textContent = `Signed in as ${cfg.user.username}`;
+  $('#userName').textContent = cfg.user.username;
+  $('#userRole').textContent = cfg.user.role === 'admin' ? 'Admin' : 'Staff';
+  $('#userAvatar').textContent = cfg.user.username.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  $('#mobileUser').textContent = $('#userAvatar').textContent;
   renderRecipientTitle();
   if (!ship.items.length) ship.items = [{ device: '', quantity: '' }];
   renderItems();
@@ -199,7 +203,7 @@ $$('[data-go]').forEach((b) => b.addEventListener('click', () => {
 function showTab(name) {
   $$('.nav button').forEach((x) => x.classList.toggle('active', x.dataset.tab === name));
   $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== `tab-${name}`));
-  $('#pageTitle').textContent = name === 'ship' && ship.kind === 'return' ? 'Return label' : TITLES[name];
+  $('#pageTitle').textContent = name === 'ship' && ship.kind === 'return' ? 'Return label' : name === 'home' && cfg ? `Welcome back, ${cfg.user.username}` : TITLES[name];
   if (name === 'home') loadHome();
   if (name === 'quotes') loadQuotes();
   if (name === 'drafts') loadDrafts();
@@ -1084,7 +1088,7 @@ function setQuoteCount(n) {
 }
 async function loadHome() {
   const h = new Date().getHours();
-  $('#greeting').textContent = `${h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'}, ${cfg.user.username}. What are we shipping?`;
+  $('#greeting').textContent = `${h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'}. What are we shipping today?`;
   let list = [];
   try { list = await api('GET', '/api/shipments'); } catch { return; }
   const now = Date.now();
