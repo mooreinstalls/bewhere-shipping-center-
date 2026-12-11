@@ -79,13 +79,24 @@ export async function listCarrierAccounts() {
 }
 
 /** The account ids rates may come from: chosen in Settings, minus anything blocked. */
-export async function usableAccountIds() {
-  const accts = await listCarrierAccounts();
-  const ids = accts.filter((a) => a.selected).map((a) => a.object_id);
-  if (!ids.length) {
+export async function usableAccounts() {
+  const accts = (await listCarrierAccounts()).filter((a) => a.selected);
+  if (!accts.length) {
     throw new ShippoError('No UPS/FedEx account is selected. Open Settings → Carrier accounts and tick the UPS/FedEx accounts to use.', 400);
   }
-  return ids;
+  return accts;
+}
+export async function usableAccountIds() {
+  return (await usableAccounts()).map((a) => a.object_id);
+}
+
+/** A short name for a carrier account, shown next to its rates. */
+export function accountLabel(a) {
+  const carrier = String(a.carrier || '').toUpperCase();
+  if (a.nickname) return `${carrier} · ${a.nickname}`;
+  if (a.shippo_managed) return `Shippo's ${carrier} account`;
+  const id = String(a.account_id || '');
+  return `Your ${carrier} account${id && !/^\*+$/.test(id) ? ` ${id}` : ''}`;
 }
 
 // ---------- addresses ----------
@@ -141,7 +152,9 @@ function simplifyRate(r) {
  * @param o { from, to, returnTo, parcels, reference, isReturn }
  */
 export async function rateShipment(o) {
-  const accounts = await usableAccountIds();
+  const accts = await usableAccounts();
+  const accounts = accts.map((a) => a.object_id);
+  const labels = new Map(accts.map((a) => [a.object_id, { label: accountLabel(a), shippo_managed: a.shippo_managed }]));
   const body = {
     address_from: toShippoAddress(o.from),
     address_to: toShippoAddress(o.to),
@@ -166,6 +179,7 @@ export async function rateShipment(o) {
     rates = (data.rates || [])
       .filter((r) => allowed.has(r.carrier_account))
       .map(simplifyRate)
+      .map((r) => ({ ...r, account_label: labels.get(r.carrier_account)?.label || '', account_shippo: !!labels.get(r.carrier_account)?.shippo_managed }))
       .sort((a, b) => Number(a.amount) - Number(b.amount));
     messages = [...new Set((data.messages || []).map((m) => `${m.source || ''}: ${m.text || m.code || ''}`.trim()))];
     const throttled = messages.some((m) => /too many requests|rate limit|429/i.test(m));

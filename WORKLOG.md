@@ -28,3 +28,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-10 | 10:39 PM | Staff sign in with name + 4-digit PIN (last 4 of cell); admins keep username + password; PIN lockouts |
 | 2026-12-10 | 10:41 PM | New look matching BeWhere SOMS: light blue sidebar, purple accent, soft tiles, name badge (logo unchanged) |
 | 2026-12-10 | 10:44 PM | Automatic tracking checks reduced from hourly to once a day (Shippo charges 2¢ per check); Shippo costs added to README |
+| 2026-12-10 | 11:28 PM | Each rate shows which carrier account it comes from (yours vs Shippo's); also in Summary and History |

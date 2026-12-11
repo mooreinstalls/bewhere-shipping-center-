@@ -601,7 +601,8 @@ function showShipmentRates(s) {
       el('div', { class: 'svc' }, el('strong', {}, `${r.carrier} ${r.service}`),
         Number(r.amount) === cheapest ? el('span', { class: 'tag' }, 'Cheapest') : null,
         r.estimated_days != null && r.estimated_days === fastest ? el('span', { class: 'tag' }, 'Fastest') : null,
-        el('div', { class: 'small arrive' }, arrivalText(r))),
+        el('div', { class: 'small arrive' }, arrivalText(r)),
+        r.account_label ? el('div', { class: `acct ${r.account_shippo ? 'shippo' : 'own'}` }, r.account_label) : null),
       el('div', { class: 'amt' }, money(r.amount, r.currency)));
     radio.addEventListener('change', () => {
       ship.selectedRate = r.object_id;
@@ -807,7 +808,7 @@ async function loadHistory() {
         el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', el('strong', {}, `${s.kind === 'return' ? 'RETURN · ' : ''}${s.recipient.name || s.recipient.company}`)),
         el('span', { class: 'muted small' }, fmtDate(s.created_at))),
       deliveryBadge(s),
-      el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · order ${s.order_number || '—'} · ${s.carrier || ''} ${s.service || ''} ${s.amount ? money(s.amount, s.currency) : ''}${s.test_mode ? ' · TEST' : ''}${s.created_by ? ' · ' + s.created_by : ''}`),
+      el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · order ${s.order_number || '—'} · ${s.carrier || ''} ${s.service || ''}${s.selected_rate?.account_label ? ` (${s.selected_rate.account_label})` : ''} ${s.amount ? money(s.amount, s.currency) : ''}${s.test_mode ? ' · TEST' : ''}${s.created_by ? ' · ' + s.created_by : ''}`),
       s.tracking_number ? el('div', { class: 'small' }, 'Tracking: ', s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number,
         s.tracking_status ? ` · ${s.tracking_status}` : '') : null,
       s.status === 'error' && s.notes ? msg('bad', s.notes) : null,
@@ -1070,7 +1071,7 @@ function renderSummary(purchased) {
   const est = ship.packages.some((p) => p.weight_estimated);
   add('Packages', ship.packages.length ? `${ship.packages.length} · ${w.toFixed(1)} lb${est ? ' (estimated)' : ''}` : el('span', { class: 'muted' }, 'None yet'));
   const rate = purchased?.selected_rate || ship.shipment?.rates?.find((x) => x.object_id === ship.selectedRate);
-  if (rate) add(purchased ? 'Purchased' : 'Selected rate', el('div', {}, `${rate.carrier} ${rate.service}`), el('div', { class: 'total' }, money(rate.amount, rate.currency)));
+  if (rate) add(purchased ? 'Purchased' : 'Selected rate', el('div', {}, `${rate.carrier} ${rate.service}`), rate.account_label ? el('div', { class: 'small muted' }, rate.account_label) : null, el('div', { class: 'total' }, money(rate.amount, rate.currency)));
   // step completion marks
   const req = ['name', 'street1', 'city', 'state', 'zip', 'country'];
   $('#step1').classList.toggle('done', !!(r.name || items.length));
