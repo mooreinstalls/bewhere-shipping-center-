@@ -30,3 +30,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-10 | 10:44 PM | Automatic tracking checks reduced from hourly to once a day (Shippo charges 2¢ per check); Shippo costs added to README |
 | 2026-12-10 | 11:28 PM | Each rate shows which carrier account it comes from (yours vs Shippo's); also in Summary and History |
 | 2026-12-11 | 12:32 AM | Carrier accounts use their Shippo titles as names, and an admin can type a name per account in Settings. Drafts now keep the ship-from choice. |
+| 2026-12-11 | 2:10 PM | Rates list has All / UPS / FedEx buttons to show one carrier; remembers the last choice |

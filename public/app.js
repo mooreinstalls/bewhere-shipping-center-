@@ -595,9 +595,30 @@ function showShipmentRates(s) {
   }
   const cheapest = Math.min(...s.rates.map((r) => Number(r.amount)));
   const fastest = Math.min(...s.rates.map((r) => r.estimated_days ?? 99));
+  const carrierOf = (r) => String(r.carrier || '').toLowerCase().includes('fedex') ? 'fedex' : String(r.carrier || '').toLowerCase().includes('ups') ? 'ups' : 'other';
+  const carriers = new Set(s.rates.map(carrierOf));
+  const applyCarrierFilter = (c) => {
+    localStorage.setItem('bw_rate_carrier', c);
+    $$('.rate', box).forEach((row) => {
+      const hide = c !== 'all' && row.dataset.carrier !== c;
+      row.classList.toggle('hidden', hide);
+      if (hide && row.classList.contains('sel')) {
+        row.classList.remove('sel'); $('input', row).checked = false;
+        ship.selectedRate = null; renderSummary();
+      }
+    });
+  };
+  if (carriers.size > 1) {
+    const seg = el('div', { class: 'seg small-seg rate-filter' },
+      el('button', { type: 'button', 'data-rc': 'all' }, `All (${s.rates.length})`),
+      ...['ups', 'fedex'].filter((c) => carriers.has(c)).map((c) =>
+        el('button', { type: 'button', 'data-rc': c }, `${c === 'ups' ? 'UPS' : 'FedEx'} (${s.rates.filter((r) => carrierOf(r) === c).length})`)));
+    box.append(seg);
+    segment(seg, 'rc', applyCarrierFilter);
+  }
   for (const r of sortRates(s.rates)) {
     const radio = el('input', { type: 'radio', name: 'rate', value: r.object_id });
-    const row = el('label', { class: 'rate' }, radio,
+    const row = el('label', { class: 'rate', 'data-carrier': carrierOf(r) }, radio,
       el('div', { class: 'svc' }, el('strong', {}, `${r.carrier} ${r.service}`),
         Number(r.amount) === cheapest ? el('span', { class: 'tag' }, 'Cheapest') : null,
         r.estimated_days != null && r.estimated_days === fastest ? el('span', { class: 'tag' }, 'Fastest') : null,
@@ -610,6 +631,12 @@ function showShipmentRates(s) {
       renderSummary();
     });
     box.append(row);
+  }
+  if (carriers.size > 1) {
+    const saved = localStorage.getItem('bw_rate_carrier');
+    const start = saved && (saved === 'all' || carriers.has(saved)) ? saved : 'all';
+    setSegment($('.rate-filter', box), 'rc', start);
+    applyCarrierFilter(start);
   }
   box.append(el('div', { class: 'muted small' }, `Quote #${s.id} saved ${fmtDate(s.rated_at)}${s.test_mode ? ' · TEST rates' : ''}`));
   $('#rateActions').classList.remove('hidden');
