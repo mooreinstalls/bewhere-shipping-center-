@@ -181,6 +181,14 @@ app.put('/api/settings', requireAdmin, wrap((req, res) => {
   if (b.box_tare_lb != null) setSetting('box_tare_lb', Math.max(0, Number(b.box_tare_lb) || 0));
   if (b.dunnage_factor != null) setSetting('dunnage_factor', Math.min(3, Math.max(1, Number(b.dunnage_factor) || 1.25)));
   if (Array.isArray(b.carrier_accounts)) setSetting('carrier_accounts', b.carrier_accounts.map(String).slice(0, 20));
+  if (b.carrier_account_names && typeof b.carrier_account_names === 'object' && !Array.isArray(b.carrier_account_names)) {
+    const clean = {};
+    for (const [k, v] of Object.entries(b.carrier_account_names).slice(0, 50)) {
+      const name = String(v ?? '').trim().slice(0, 40);
+      if (name) clean[String(k).slice(0, 64)] = name;
+    }
+    setSetting('carrier_account_names', clean);
+  }
   if (b.carrier_preference) {
     if (!['cheapest', 'ups', 'fedex'].includes(b.carrier_preference)) throw bad('Invalid carrier preference.');
     setSetting('carrier_preference', b.carrier_preference);
@@ -741,6 +749,7 @@ function cleanDraft(b) {
     packages: Array.isArray(d.packages) ? d.packages.slice(0, 50) : [],
     mode: String(d.mode || 'auto'),
     shipment_id: Number.isInteger(d.shipment_id) ? d.shipment_id : null,
+    ship_from: d.ship_from && typeof d.ship_from === 'object' && !Array.isArray(d.ship_from) ? d.ship_from : null,
   };
 }
 app.get('/api/drafts', wrap((_req, res) => {

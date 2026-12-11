@@ -921,17 +921,25 @@ async function loadCarriers() {
   const list = await api('GET', '/api/carrier-accounts');
   const box = clear($('#carrierList'));
   if (!list.length) { box.append(msg('warn', 'No UPS or FedEx accounts found in Shippo. Connect your own accounts in the Shippo dashboard → Carriers.')); return; }
+  const nameInputs = {};
   for (const a of list) {
-    box.append(el('label', { class: 'check' },
-      el('input', { type: 'checkbox', value: a.object_id, checked: a.selected, disabled: !!a.blocked }),
-      el('span', {}, `${a.carrier.toUpperCase()} ${a.account_id || ''} ${a.nickname ? '(' + a.nickname + ')' : ''}${a.test ? ' · test' : ''}`,
-        a.blocked ? el('div', { class: 'small error' }, a.blocked)
-          : a.shippo_managed ? el('div', { class: 'small muted' }, "Shippo's account: Shippo's discounted rates, billed to your Shippo account")
-          : el('div', { class: 'small muted' }, 'Your own carrier account: your negotiated rates'))));
+    const carrier = a.carrier.toUpperCase();
+    const nameIn = el('input', { class: 'acct-name', value: a.custom_name || '', maxlength: 40,
+      placeholder: a.shippo_title || (a.shippo_managed ? `Shippo's ${carrier} account` : 'e.g. BeWhere UPS') });
+    nameInputs[a.object_id] = nameIn;
+    box.append(el('div', { class: 'acct-row' },
+      el('label', { class: 'check' },
+        el('input', { type: 'checkbox', value: a.object_id, checked: a.selected, disabled: !!a.blocked }),
+        el('span', {}, `${carrier} ${a.account_id || ''}${a.shippo_title ? ` — “${a.shippo_title}”` : ''}${a.test ? ' · test' : ''}`,
+          a.blocked ? el('div', { class: 'small error' }, a.blocked)
+            : a.shippo_managed ? el('div', { class: 'small muted' }, "Shippo's account: Shippo's discounted rates, billed to your Shippo account")
+            : el('div', { class: 'small muted' }, 'Your own carrier account: your negotiated rates'))),
+      el('label', { class: 'small acct-name-label' }, 'Name shown on rates', nameIn)));
   }
   box.append(el('button', { class: 'primary', onclick: (e) => busy(e.target, async () => {
     const ids = $$('input[type=checkbox]:checked', box).map((i) => i.value);
-    await api('PUT', '/api/settings', { carrier_accounts: ids });
+    const carrier_account_names = Object.fromEntries(Object.entries(nameInputs).map(([k, i]) => [k, i.value.trim()]));
+    await api('PUT', '/api/settings', { carrier_accounts: ids, carrier_account_names });
     toast(`${ids.length} account(s) selected`);
   }) }, 'Save carrier selection'));
 }

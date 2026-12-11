@@ -62,6 +62,7 @@ export async function listCarrierAccounts() {
   }
   const excluded = new Set(envList('SHIPPO_EXCLUDED_ACCOUNTS'));
   const selected = new Set(getSetting('carrier_accounts') || []);
+  const names = getSetting('carrier_account_names') || {};
   return all
     .filter((a) => SUPPORTED.has(String(a.carrier).toLowerCase()))
     .map((a) => {
@@ -71,11 +72,21 @@ export async function listCarrierAccounts() {
       else if (a.active === false) blocked = 'Inactive in Shippo';
       return {
         object_id: a.object_id, carrier: a.carrier, account_id: a.account_id,
-        nickname: a.parameters?.account_nickname || '', test: a.test,
+        nickname: names[a.object_id] || shippoTitle(a), shippo_title: shippoTitle(a),
+        custom_name: names[a.object_id] || '', test: a.test,
         shippo_managed: !!a.is_shippo_account,
         blocked, selected: !blocked && selected.has(a.object_id),
       };
     });
+}
+
+/** The title given to an account in Shippo. Shippo keeps it in different fields per carrier. */
+function shippoTitle(a) {
+  const p = a.parameters || {};
+  const cands = [p.account_nickname, p.nickname, p.account_name, p.title, p.description,
+    a.title, a.description, a.nickname, typeof a.metadata === 'string' ? a.metadata : null];
+  const t = cands.find((v) => typeof v === 'string' && v.trim() && v.trim().length <= 60 && !/^[[{]/.test(v.trim()));
+  return t ? t.trim() : '';
 }
 
 /** The account ids rates may come from: chosen in Settings, minus anything blocked. */
