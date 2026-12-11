@@ -94,6 +94,11 @@ CREATE INDEX IF NOT EXISTS idx_ship_tracking ON shipments(tracking_number);
 for (const sql of [
   'ALTER TABLE shipments ADD COLUMN tracking_eta INTEGER',
   'ALTER TABLE shipments ADD COLUMN delivered_at INTEGER',
+  // Staff PIN sign-in: PIN = last 4 digits of the cell phone.
+  'ALTER TABLE users ADD COLUMN phone TEXT',
+  'ALTER TABLE users ADD COLUMN pin_hash TEXT',
+  'ALTER TABLE users ADD COLUMN pin_failures INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE users ADD COLUMN pin_locked_until INTEGER',
 ]) {
   try { db.exec(sql); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
 }

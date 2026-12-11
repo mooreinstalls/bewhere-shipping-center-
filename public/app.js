@@ -43,7 +43,7 @@ async function api(method, url, body, { form } = {}) {
   const res = await fetch(url, opts);
   let data = null;
   try { data = await res.json(); } catch { /* not json */ }
-  if (res.status === 401 && url !== '/api/login') { showLogin(); throw new Error('Please sign in again.'); }
+  if (res.status === 401 && url !== '/api/login' && url !== '/api/pin-login') { showLogin(); throw new Error('Please sign in again.'); }
   if (!res.ok) {
     const err = new Error(data?.error || `Request failed (${res.status})`);
     err.status = res.status; err.data = data;
@@ -69,7 +69,62 @@ const calc = { qty: {}, mode: 'auto', packages: [] };
 function showLogin() {
   $('#app').classList.add('hidden');
   $('#login').classList.remove('hidden');
+  loadPinNames();
 }
+
+// ----- staff: tap your name, type the last 4 of your cell -----
+let pinUser = null;
+function showPinMode(pin) {
+  $('#pinForm').classList.toggle('hidden', !pin);
+  $('#loginForm').classList.toggle('hidden', pin);
+}
+async function loadPinNames() {
+  let names = [];
+  try { names = await fetch('/api/pin-users', { credentials: 'same-origin' }).then((r) => r.json()); } catch { /* offline */ }
+  $('#toPinLogin').classList.toggle('hidden', !names.length);
+  if (!names.length) { showPinMode(false); return; }
+  showPinMode(true);
+  const box = clear($('#pinNames'));
+  for (const u of names) {
+    box.append(el('button', { type: 'button', onclick: () => choosePinUser(u) }, u.username));
+  }
+  const last = Number(localStorage.getItem('bw_last_user'));
+  const again = names.find((u) => u.id === last);
+  if (again) choosePinUser(again); else choosePinUser(null);
+}
+function choosePinUser(u) {
+  pinUser = u;
+  $('#pinError').textContent = '';
+  $('#pinNames').classList.toggle('hidden', !!u);
+  $('#pinEntry').classList.toggle('hidden', !u);
+  $('#pinPrompt').textContent = u ? `Hi ${u.username}` : 'Tap your name';
+  $('#pinInput').value = '';
+  if (u) setTimeout(() => $('#pinInput').focus(), 50);
+}
+$('#pinBack').addEventListener('click', () => { localStorage.removeItem('bw_last_user'); choosePinUser(null); });
+$('#toAdminLogin').addEventListener('click', () => showPinMode(false));
+$('#toPinLogin').addEventListener('click', () => showPinMode(true));
+$('#pinInput').addEventListener('input', (e) => {
+  e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
+  if (e.target.value.length === 4) $('#pinForm').requestSubmit();
+});
+let pinBusy = false;
+$('#pinForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!pinUser || pinBusy) return;
+  pinBusy = true;
+  $('#pinError').textContent = '';
+  try {
+    await api('POST', '/api/pin-login', { user_id: pinUser.id, pin: $('#pinInput').value });
+    localStorage.setItem('bw_last_user', String(pinUser.id));
+    $('#pinInput').value = '';
+    await start();
+  } catch (err) {
+    $('#pinError').textContent = err.message;
+    $('#pinInput').value = '';
+    $('#pinInput').focus();
+  } finally { pinBusy = false; }
+});
 $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
@@ -955,28 +1010,43 @@ function renderCatalogTables() {
 
 async function renderUsers() {
   const { users, bootstrap_admin } = await api('GET', '/api/users');
+  const put = async (u, body, msgText) => {
+    try { await api('PUT', `/api/users/${u.id}`, body); if (msgText) toast(msgText); } catch (e) { toast(e.message, 6000); }
+    renderUsers();
+  };
   const rows = users.map((u) => {
-    const role = el('select', {}, el('option', { value: 'shipper', selected: u.role === 'shipper' }, 'Shipper'), el('option', { value: 'admin', selected: u.role === 'admin' }, 'Admin'));
-    role.addEventListener('change', async () => { await api('PUT', `/api/users/${u.id}`, { role: role.value }); toast('Role saved'); });
-    return el('tr', {}, el('td', {}, u.username), el('td', {}, role),
-      el('td', {}, el('button', { onclick: async () => { await api('PUT', `/api/users/${u.id}`, { active: !u.active }); renderUsers(); } }, u.active ? 'Disable' : 'Enable')),
-      el('td', {}, el('button', { onclick: async () => {
-        const pw = prompt(`New password for ${u.username} (min 5 characters):`);
-        if (pw) { try { await api('PUT', `/api/users/${u.id}`, { password: pw }); toast('Password changed'); } catch (e) { toast(e.message); } }
-      } }, 'Reset password')),
+    const role = el('select', {}, el('option', { value: 'shipper', selected: u.role === 'shipper' }, 'Staff (PIN)'), el('option', { value: 'admin', selected: u.role === 'admin' }, 'Admin (password)'));
+    role.addEventListener('change', async () => {
+      const body = { role: role.value };
+      if (role.value === 'admin') { const pw = prompt(`Password for ${u.username} (admins sign in with a password, min 5 characters):`); if (!pw) return renderUsers(); body.password = pw; }
+      if (role.value === 'shipper' && !u.phone) { const ph = prompt(`Cell phone for ${u.username} (the last 4 digits become the PIN):`); if (!ph) return renderUsers(); body.phone = ph; }
+      put(u, body, 'Role saved');
+    });
+    const login = u.role === 'admin'
+      ? el('button', { onclick: () => { const pw = prompt(`New password for ${u.username} (min 5 characters):`); if (pw) put(u, { password: pw }, 'Password changed'); } }, 'Reset password')
+      : el('div', {},
+        el('div', { class: 'small' }, u.phone ? `${u.phone} · PIN ${String(u.phone).replace(/\D/g, '').slice(-4)}` : el('span', { class: 'error' }, 'No cell phone — cannot sign in')),
+        el('button', { class: 'link', onclick: () => { const ph = prompt(`Cell phone for ${u.username} (the last 4 digits become the PIN):`, u.phone || ''); if (ph) put(u, { phone: ph }, 'Phone saved; PIN updated'); } }, u.phone ? 'Change phone' : 'Add phone'));
+    return el('tr', {}, el('td', {}, u.username, u.locked ? el('div', { class: 'small error' }, 'Locked (wrong PINs)') : null), el('td', {}, role), el('td', {}, login),
+      el('td', {}, u.locked ? el('button', { onclick: () => put(u, { unlock: true }, `${u.username} unlocked`) }, 'Unlock') : null,
+        el('button', { onclick: () => put(u, { active: !u.active }) }, u.active ? 'Disable' : 'Enable')),
       el('td', {}, el('button', { class: 'x', onclick: async () => { if (confirm(`Delete ${u.username}?`)) { await api('DELETE', `/api/users/${u.id}`); renderUsers(); } } }, '×')));
   });
-  const nu = el('input', { placeholder: 'username', autocapitalize: 'none' });
-  const np = el('input', { type: 'password', placeholder: 'password (5+)', autocomplete: 'new-password' });
-  const nr = el('select', {}, el('option', { value: 'shipper' }, 'Shipper'), el('option', { value: 'admin' }, 'Admin'));
-  const add = el('tr', {}, el('td', {}, nu), el('td', {}, nr), el('td', { colspan: 2 }, np),
+  const nu = el('input', { placeholder: 'name (shown on sign-in)', autocapitalize: 'words' });
+  const nr = el('select', {}, el('option', { value: 'shipper' }, 'Staff (PIN)'), el('option', { value: 'admin' }, 'Admin (password)'));
+  const nphone = el('input', { type: 'tel', placeholder: 'cell phone', autocomplete: 'off' });
+  const npw = el('input', { type: 'password', placeholder: 'password (5+)', autocomplete: 'new-password', class: 'hidden' });
+  nr.addEventListener('change', () => { nphone.classList.toggle('hidden', nr.value === 'admin'); npw.classList.toggle('hidden', nr.value !== 'admin'); });
+  const add = el('tr', {}, el('td', {}, nu), el('td', {}, nr), el('td', {}, nphone, npw), el('td', {}),
     el('td', {}, el('button', { onclick: (e) => busy(e.target, async () => {
-      await api('POST', '/api/users', { username: nu.value, password: np.value, role: nr.value });
+      await api('POST', '/api/users', { username: nu.value, role: nr.value, phone: nphone.value, password: npw.value });
+      toast(nr.value === 'admin' ? 'Admin added' : `Added. PIN is ${nphone.value.replace(/\D/g, '').slice(-4)}`);
       renderUsers();
     }) }, 'Add')));
   clear($('#usersTable')).append(
-    el('p', { class: 'muted small' }, `Shippers can quote, pack and buy labels. Admins can also change settings. ${bootstrap_admin ? `Built-in admin “${bootstrap_admin}” (from server settings) always works.` : ''}`),
-    table(['User', 'Role', '', '', ''], [...rows, add]));
+    el('p', { class: 'muted small' }, 'Staff tap their name on the sign-in screen and type a 4-digit PIN: the last 4 digits of their cell phone. Staff can quote, pack and buy labels. Admins sign in with a username and password and can also change settings. 5 wrong PINs lock a name for 15 minutes; 10 lock it until you click Unlock.',
+      bootstrap_admin ? ` Built-in admin “${bootstrap_admin}” (from server settings) always works.` : ''),
+    table(['Name', 'Sign-in', 'Phone / password', '', ''], [...rows, add]));
 }
 
 // ======================= boot =======================

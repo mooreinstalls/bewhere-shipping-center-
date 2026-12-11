@@ -9,7 +9,7 @@ import {
 } from './src/db.js';
 import { arrivalDate } from './public/dates.js';
 import { PDFDocument } from 'pdf-lib';
-import { loginHandler, logoutHandler, requireAuth, requireAdmin, currentUser, endSessionsFor, sameOrigin } from './src/auth.js';
+import { pinLoginHandler, pinUsersHandler, pinFromPhone, loginHandler, logoutHandler, requireAuth, requireAdmin, currentUser, endSessionsFor, sameOrigin } from './src/auth.js';
 import { hashPassword } from './src/password.js';
 import * as shippo from './src/shippo.js';
 import { suggestPackages, MODES } from './src/packing.js';
@@ -46,6 +46,8 @@ app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html', ma
 
 // ---------- auth ----------
 app.post('/api/login', loginHandler);
+app.get('/api/pin-users', pinUsersHandler);
+app.post('/api/pin-login', pinLoginHandler);
 
 // One-time helper: turns a password into the ADMIN_PASSWORD_HASH value to paste
 // into the host's settings. Only works while no admin password is configured,
@@ -282,7 +284,8 @@ app.post('/api/corrections', wrap((req, res) => {
 // ---------- users ----------
 app.get('/api/users', requireAdmin, (_req, res) => {
   res.json({
-    users: db.prepare('SELECT id, username, role, active, created_at FROM users ORDER BY username').all(),
+    users: db.prepare('SELECT id, username, role, active, created_at, phone, pin_failures, pin_locked_until FROM users ORDER BY username COLLATE NOCASE').all()
+      .map((u) => ({ ...u, locked: u.pin_failures >= 10 || (u.pin_locked_until || 0) > Date.now() })),
     bootstrap_admin: process.env.ADMIN_USERNAME || null,
   });
 });
@@ -290,17 +293,25 @@ function checkPassword(pw) {
   if (typeof pw !== 'string' || pw.length < 5) throw bad('Password must be at least 5 characters.');
   return pw;
 }
+function checkPhone(phone) {
+  const p = String(phone || '').trim().slice(0, 30);
+  if (!pinFromPhone(p)) throw bad('Enter the cell phone number (its last 4 digits are the PIN).');
+  return p;
+}
 app.post('/api/users', requireAdmin, wrap((req, res) => {
   const b = req.body || {};
-  const username = String(b.username || '').trim();
-  if (!/^[A-Za-z0-9._@-]{3,40}$/.test(username)) throw bad('Username: 3–40 letters, numbers, . _ @ -');
+  const username = String(b.username || '').trim().replace(/\s+/g, ' ');
+  if (!/^[A-Za-z0-9 ._@'-]{2,40}$/.test(username)) throw bad('Name: 2–40 letters, numbers, spaces, . _ @ \' -');
   if (process.env.ADMIN_USERNAME && username.toLowerCase() === process.env.ADMIN_USERNAME.toLowerCase()) throw bad('That name is the built-in admin.');
   const role = b.role === 'admin' ? 'admin' : 'shipper';
+  let pwHash = '!'; let phone = null; let pinHash = null;
+  if (role === 'admin') pwHash = hashPassword(checkPassword(b.password));
+  else { phone = checkPhone(b.phone); pinHash = hashPassword(pinFromPhone(phone)); }
   try {
-    db.prepare('INSERT INTO users(username,password_hash,role,active,created_at) VALUES(?,?,?,1,?)')
-      .run(username, hashPassword(checkPassword(b.password)), role, Date.now());
+    db.prepare('INSERT INTO users(username,password_hash,role,active,created_at,phone,pin_hash) VALUES(?,?,?,1,?,?,?)')
+      .run(username, pwHash, role, Date.now(), phone, pinHash);
   } catch (e) {
-    if (String(e.message).includes('UNIQUE')) throw bad('That username exists.');
+    if (String(e.message).includes('UNIQUE')) throw bad('That name exists.');
     throw e;
   }
   res.json({ ok: true });
@@ -310,10 +321,20 @@ app.put('/api/users/:id', requireAdmin, wrap((req, res) => {
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(id);
   if (!u) throw Object.assign(new Error('Not found'), { status: 404 });
   const b = req.body || {};
-  if (b.role) db.prepare('UPDATE users SET role=? WHERE id=?').run(b.role === 'admin' ? 'admin' : 'shipper', id);
+  if (b.role) {
+    const role = b.role === 'admin' ? 'admin' : 'shipper';
+    if (role === 'admin' && (u.password_hash === '!' || !u.password_hash) && !b.password) throw bad('Set a password to make this person an admin.');
+    if (role === 'shipper' && !u.pin_hash && !b.phone) throw bad('Enter a cell phone (for the PIN) to make this person staff.');
+    db.prepare('UPDATE users SET role=? WHERE id=?').run(role, id);
+  }
   if (b.active != null) db.prepare('UPDATE users SET active=? WHERE id=?').run(b.active ? 1 : 0, id);
   if (b.password) db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(checkPassword(b.password)), id);
-  if (b.password || b.active === false) endSessionsFor(id);
+  if (b.phone) {
+    const phone = checkPhone(b.phone);
+    db.prepare('UPDATE users SET phone=?, pin_hash=?, pin_failures=0, pin_locked_until=NULL WHERE id=?').run(phone, hashPassword(pinFromPhone(phone)), id);
+  }
+  if (b.unlock) db.prepare('UPDATE users SET pin_failures=0, pin_locked_until=NULL WHERE id=?').run(id);
+  if (b.password || b.phone || b.role || b.active === false) endSessionsFor(id);
   res.json({ ok: true });
 }));
 app.delete('/api/users/:id', requireAdmin, wrap((req, res) => {

@@ -317,3 +317,10 @@ td .btn, td button { min-height: 34px; padding: 5px 12px; font-size: 13px; }
 .link-stat.alert { background: var(--bad-soft); border-color: var(--bad); }
 .link-stat.alert b, .link-stat.alert span { color: var(--bad); }
 .btn.filter.transit.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+
+/* staff PIN sign-in */
+.pin-names { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.pin-names button { min-height: 48px; border: 1px solid var(--line-2); background: #fff; border-radius: 10px; font: inherit; font-weight: 600; cursor: pointer; }
+.pin-names button:hover, .pin-names button.sel { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.pin-input { width: 100%; font-size: 30px; letter-spacing: 18px; text-align: center; padding: 10px; margin: 6px 0 4px; }
+.login-card .link { display: block; margin: 14px auto 0; }

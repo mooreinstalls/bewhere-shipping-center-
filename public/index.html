@@ -31,15 +31,32 @@
 
   <!-- ============ LOGIN ============ -->
   <div id="login" class="login hidden">
-    <form id="loginForm" class="login-card" autocomplete="on">
+    <div class="login-card">
       <div class="login-logo"><svg class="ico"><use href="#i-ship"/></svg></div>
       <h1>BeWhere Shipping Center</h1>
-      <p class="muted">Sign in to continue</p>
-      <label>Username <input name="username" autocomplete="username" autocapitalize="none" required></label>
-      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-      <button class="btn primary block" type="submit">Sign in</button>
-      <p id="loginError" class="error" role="alert"></p>
-    </form>
+
+      <form id="pinForm" class="hidden" autocomplete="off">
+        <p class="muted" id="pinPrompt">Tap your name</p>
+        <div id="pinNames" class="pin-names"></div>
+        <div id="pinEntry" class="hidden">
+          <label for="pinInput">PIN — last 4 digits of your cell phone</label>
+          <input id="pinInput" class="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" aria-label="4-digit PIN">
+          <button class="btn primary block" type="submit">Sign in</button>
+          <button class="btn ghost block" type="button" id="pinBack">Not you? Choose another name</button>
+        </div>
+        <p id="pinError" class="error" role="alert"></p>
+        <button class="link small" type="button" id="toAdminLogin">Admin sign-in</button>
+      </form>
+
+      <form id="loginForm" autocomplete="on">
+        <p class="muted">Admin sign-in</p>
+        <label>Username <input name="username" autocomplete="username" autocapitalize="none" required></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="btn primary block" type="submit">Sign in</button>
+        <p id="loginError" class="error" role="alert"></p>
+        <button class="link small hidden" type="button" id="toPinLogin">Staff sign-in with PIN</button>
+      </form>
+    </div>
   </div>
 
   <!-- ============ APP ============ -->
