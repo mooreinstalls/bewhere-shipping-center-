@@ -120,7 +120,9 @@ function addresses() {
   const mode = getSetting('sender_mode');
   return mode === 'physical_origin'
     ? { from: physical, returnTo: physical, physical }
-    : { from: printed, returnTo: physical, physical };
+    // UPS/FedEx print the return address in the label's top-left corner, so it
+    // must be the same as the printed sender or the label shows the wrong address.
+    : { from: printed, returnTo: printed, physical };
 }
 
 // Per-shipment "ship from" choice. Default = the addresses in Settings.
@@ -133,7 +135,7 @@ function chooseFrom(b, { isReturn = false } = {}) {
   if (sf.mode === 'physical') return isReturn ? { from: base.physical, returnTo: base.physical } : { from: base.physical, returnTo: base.physical };
   if (sf.mode === 'other') {
     const other = cleanAddress(sf.address, { label: isReturn ? 'Return-to address' : 'Ship-from address' });
-    return { from: other, returnTo: isReturn || sf.return_to_other ? other : base.physical };
+    return { from: other, returnTo: other };
   }
   return isReturn ? { from: base.physical, returnTo: base.physical } : { from: base.from, returnTo: base.returnTo };
 }
@@ -457,7 +459,11 @@ app.post('/api/shipments/:id/rerate', wrap(async (req, res) => {
   const patch = {};
   if (req.body?.parcels) patch.parcels = cleanParcels(req.body.parcels);
   if (req.body?.recipient) patch.recipient = cleanAddress(req.body.recipient, { label: 'Recipient' });
-  if (s.kind === 'outbound') Object.assign(patch, { sender: addresses().from, return_address: addresses().returnTo });
+  // Keep the ship-from chosen for this shipment (default, Douglassville or another address).
+  if (s.kind === 'outbound') {
+    const from = s.sender || addresses().from;
+    Object.assign(patch, { sender: from, return_address: from });
+  }
   patch.status = 'quote';
   res.json(await rateInto(updateShipment(s.id, patch)));
 }));

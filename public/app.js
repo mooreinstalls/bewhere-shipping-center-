@@ -522,7 +522,7 @@ function renderFromSummary() {
   const isRet = ship.kind === 'return';
   $('#shipFromLabel').textContent = isRet ? 'Return goes to' : 'Ship from';
   $('#shipFromSeg [data-sf=physical]').classList.toggle('hidden', isRet);
-  $('#returnToOtherWrap').classList.toggle('hidden', isRet);
+  $('#returnToOtherWrap').classList.add('hidden');
   if (isRet && sf.mode === 'physical') { sf.mode = 'default'; setSegment($('#shipFromSeg'), 'sf', 'default'); }
   $('#shipFromOther').classList.toggle('hidden', sf.mode !== 'other');
   const other = readFromForm();
@@ -530,10 +530,10 @@ function renderFromSummary() {
   $('#fromSummary').textContent = isRet
     ? `Return label: customer → ${sf.mode === 'other' ? otherLine : line(a.physical_origin)}`
     : sf.mode === 'other'
-      ? `Ship from: ${otherLine} · Returns/undeliverable: ${$('#returnToOther').checked ? 'same address' : line(a.physical_origin)}`
+      ? `Ship from: ${otherLine} (printed on the label and used for returns)`
       : sf.mode === 'physical'
         ? `Ship from: ${line(a.physical_origin)} (printed and returns)`
-        : `Printed sender: ${line(printed)} · Returns/undeliverable: ${line(a.physical_origin)}`;
+        : `Ship from: ${line(printed)} (printed on the label and used for returns)`;
 }
 
 function resetRates() {

@@ -31,3 +31,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-10 | 11:28 PM | Each rate shows which carrier account it comes from (yours vs Shippo's); also in Summary and History |
 | 2026-12-11 | 12:32 AM | Carrier accounts use their Shippo titles as names, and an admin can type a name per account in Settings. Drafts now keep the ship-from choice. |
 | 2026-12-11 | 2:10 PM | Rates list has All / UPS / FedEx buttons to show one carrier; remembers the last choice |
+| 2026-12-11 | 6:07 PM | Fix: UPS label showed Douglassville in the top-left. The return address now matches the ship-from (Conshohocken by default) |
