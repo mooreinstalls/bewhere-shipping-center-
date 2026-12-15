@@ -41,3 +41,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-15 | 10:57 AM | Quotes: tick several (or Select all) and Delete selected |
 | 2026-12-15 | 11:02 AM | Device list button on New shipment: attach the portal export to the order (saved with drafts, quotes and the label); History: Devices (n) download or Add device list after buying |
 | 2026-12-15 | 11:05 AM | Device list file name uses the Order # (no separate work order box on the shipment) |
+| 2026-12-15 | 11:11 AM | Order # box in the shipment's Device list panel (same value as Ship to's Order #) |

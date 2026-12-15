@@ -77,6 +77,8 @@ const shipDevices = mountDeviceList($('#shipDevicesMount'), devHelpers, {
   removeLabel: 'Remove from order',
   confirmRemove: 'Remove the device list from this order?',
   woFallback: () => $('#orderNumber').value,
+  // Typing the Order # here fills in Ship to's Order # too (and saves the draft).
+  setOrder: (v) => { $('#orderNumber').value = v; scheduleDraftSave(); },
   onChange: (l) => { ship.deviceList = l; renderShipDevicesBtn(); scheduleDraftSave(); },
 });
 function renderShipDevicesBtn() {
@@ -327,6 +329,7 @@ $('#extractBtn').addEventListener('click', (e) => busy(e.target, async () => {
   const r = await api('POST', '/api/extract', undefined, { form });
   fillRecipient(r.recipient, r.missing_fields, r.unverified_fields);
   $('#orderNumber').value = r.order_number || '';
+  shipDevices.refresh();
   ship.items = r.items.length ? r.items.map((i) => ({ device: i.device || '', quantity: i.quantity || '', product_text: i.product_text })) : [{ device: '', quantity: '' }];
   renderItems();
   itemsChanged();

@@ -4,7 +4,8 @@
 //
 // mountDeviceList() builds the panel inside `root`. It is used on its own tab
 // and on the New shipment page, where the list is saved with the order and the
-// file is named after the order's Order # (opts.linked).
+// file is named after the order's Order #: with opts.linked the Order # box
+// here and the one in Ship to are the same value (opts.setOrder writes it back).
 
 const cleanWo = (v) => String(v || '').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim();
 
@@ -29,7 +30,7 @@ export function mountDeviceList(root, h, opts = {}) {
 
   root.replaceChildren(
     opts.intro ? el('p', { class: 'muted small' }, opts.intro) : '',
-    opts.linked ? linkedNote : el('div', { class: 'grid' }, woLabel), drop, msgs, preview, el('div', { class: 'row wrap' }, dl, remove));
+    el('div', { class: 'grid' }, woLabel), opts.linked ? linkedNote : '', drop, msgs, preview, el('div', { class: 'row wrap' }, dl, remove));
 
   const woValue = () => (opts.linked ? cleanWo(woFallback()) : cleanWo(wo.value) || cleanWo(woFallback()));
   const fileName = () => `${woValue()} - Devices.xlsx`;
@@ -37,8 +38,9 @@ export function mountDeviceList(root, h, opts = {}) {
   function render() {
     clear(msgs); clear(preview);
     wo.placeholder = cleanWo(woFallback()) || 'e.g. 131';
-    linkedNote.textContent = woValue() ? `File name uses the Order #: “${fileName()}”` : 'File name uses the Order # (step 2, Ship to).';
-    if (list && wo.value !== (list.wo || '') && document.activeElement !== wo) wo.value = list.wo || '';
+    linkedNote.textContent = 'Same Order # as in Ship to; the file is named after it.';
+    if (opts.linked) { if (document.activeElement !== wo) wo.value = woFallback() || ''; }
+    else if (list && wo.value !== (list.wo || '') && document.activeElement !== wo) wo.value = list.wo || '';
     drop.classList.toggle('hidden', !!list);
     remove.classList.toggle('hidden', !list);
     dl.classList.toggle('hidden', !list);
@@ -46,7 +48,7 @@ export function mountDeviceList(root, h, opts = {}) {
     dl.textContent = woValue() ? `Download “${fileName()}”` : 'Download device list';
     if (!list) return;
     for (const w of list.warnings || []) msgs.append(msg('warn', w));
-    if (!woValue()) msgs.append(msg('info', opts.linked ? 'Enter the Order # (step 2, Ship to) to download.' : 'Enter the Order # to download.'));
+    if (!woValue()) msgs.append(msg('info', 'Enter the Order # to download.'));
     const tbl = table(list.columns, list.rows.map((r) => el('tr', {}, r.map((v) => el('td', {}, v)))));
     const summary = `${list.rows.length} device${list.rows.length === 1 ? '' : 's'}${list.file_name ? ` from ${list.file_name}` : ''}`;
     preview.append(opts.compact
@@ -70,10 +72,13 @@ export function mountDeviceList(root, h, opts = {}) {
   ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('over')));
   drop.addEventListener('drop', (e) => { e.preventDefault(); load(e.dataTransfer.files[0]); });
-  wo.addEventListener('input', () => { if (list) { list.wo = cleanWo(wo.value); changed(); } else render(); });
+  wo.addEventListener('input', () => {
+    if (opts.linked && opts.setOrder) opts.setOrder(wo.value);
+    if (list) { list.wo = cleanWo(wo.value); changed(); } else render();
+  });
   remove.addEventListener('click', () => {
     if (opts.confirmRemove && !confirm(opts.confirmRemove)) return;
-    list = null; wo.value = ''; changed();
+    list = null; if (!opts.linked) wo.value = ''; changed();
   });
   dl.addEventListener('click', (e) => busy(e.target, async () => {
     const res = await fetch('/api/device-list/xlsx', {
@@ -91,7 +96,7 @@ export function mountDeviceList(root, h, opts = {}) {
   render();
   return {
     get: () => (list ? { ...list, wo: woValue() } : null),
-    set: (l) => { list = l && l.rows?.length ? { ...l } : null; wo.value = list?.wo || ''; render(); },
+    set: (l) => { list = l && l.rows?.length ? { ...l } : null; if (!opts.linked) wo.value = list?.wo || ''; render(); },
     refresh: render,
     focus: () => wo.focus(),
   };
