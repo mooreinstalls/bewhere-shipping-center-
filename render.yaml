@@ -28,6 +28,8 @@ services:
         sync: false
       - key: SHIPPO_API_KEY
         sync: false
+      - key: SHIPPO_WEBHOOK_TOKEN
+        sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: SHIPPO_EXCLUDED_ACCOUNTS

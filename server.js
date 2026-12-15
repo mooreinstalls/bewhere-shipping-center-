@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import helmet from 'helmet';
 import multer from 'multer';
@@ -69,6 +70,34 @@ app.get('/api/me', (req, res) => {
     login_configured: !!(process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD_HASH),
   });
 });
+// Shippo "track_updated" webhook: Shippo pushes each carrier scan here for
+// free, so statuses change within minutes instead of once a day. Set
+// SHIPPO_WEBHOOK_TOKEN on Render and add this URL in Shippo → Settings →
+// Webhooks: https://<your site>/api/shippo/track-webhook/<token>
+app.post('/api/shippo/track-webhook/:token', (req, res) => {
+  const want = String(process.env.SHIPPO_WEBHOOK_TOKEN || '');
+  const got = String(req.params.token || '');
+  const ok = want.length >= 16 && got.length === want.length
+    && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want));
+  if (!ok) return res.status(404).json({ error: 'Not found' });
+  try {
+    const d = req.body?.data || {};
+    const num = String(d.tracking_number || '').trim();
+    const status = String(d.tracking_status?.status || '').toUpperCase();
+    if (num && /^[A-Z_]{3,20}$/.test(status)) {
+      const row = db.prepare("SELECT id FROM shipments WHERE tracking_number = ? AND status = 'purchased'").get(num);
+      if (row) {
+        const ms = (v) => (v ? new Date(v).getTime() || null : null);
+        const patch = { tracking_status: status, tracking_updated_at: Date.now() };
+        if (d.eta) patch.tracking_eta = ms(d.eta);
+        if (status === 'DELIVERED') patch.delivered_at = ms(d.tracking_status?.status_date) || Date.now();
+        updateShipment(row.id, patch);
+      }
+    }
+  } catch (e) { console.warn(`track webhook: ${e.message}`); }
+  res.json({ ok: true });
+});
+
 app.use('/api', requireAuth);
 
 // ---------- helpers ----------
@@ -582,13 +611,17 @@ async function refreshTracking(s) {
 // day each. Shippo charges 2¢ per tracking check, so this stays light: a
 // package is looked up only if its last check is 20+ hours old. "Delayed" is
 // worked out from the due date, so it shows up on time even between checks.
-// Staff can always click Track for an up-to-the-minute status.
+// Labels not scanned yet (PRE_TRANSIT) are checked every 4 hours instead, so
+// the first pickup scan shows the same day. With the Shippo webhook set up
+// (below), updates arrive as they happen. Track always gives a live status.
 async function refreshOpenTracking() {
   if (!shippo.shippoKey()) return;
   const rows = db.prepare(`SELECT id FROM shipments WHERE status='purchased' AND tracking_number IS NOT NULL
     AND COALESCE(tracking_status,'') NOT IN ('DELIVERED','RETURNED','FAILURE')
-    AND created_at > ? AND COALESCE(tracking_updated_at,0) < ? ORDER BY tracking_updated_at LIMIT 60`)
-    .all(Date.now() - 45 * 86400_000, Date.now() - 20 * 3600_000);
+    AND created_at > ? AND (COALESCE(tracking_updated_at,0) < ?
+      OR (COALESCE(tracking_status,'') IN ('','PRE_TRANSIT','UNKNOWN') AND COALESCE(tracking_updated_at,0) < ?))
+    ORDER BY tracking_updated_at LIMIT 60`)
+    .all(Date.now() - 45 * 86400_000, Date.now() - 20 * 3600_000, Date.now() - 4 * 3600_000);
   for (const { id } of rows) {
     try { await refreshTracking(getShipment(id)); } catch (e) { console.warn(`tracking refresh #${id}: ${e.message}`); }
   }

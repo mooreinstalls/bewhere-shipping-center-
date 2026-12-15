@@ -579,6 +579,17 @@ function whoEls(s, retPrefix) {
   return el('strong', {}, pre + (name || '—'));
 }
 
+const TRACK_WORDS = {
+  PRE_TRANSIT: 'Label created, not scanned yet', TRANSIT: 'In transit', DELIVERED: 'Delivered',
+  RETURNED: 'Returned to sender', FAILURE: 'Delivery problem', UNKNOWN: 'No tracking info yet',
+};
+const trackWords = (st) => TRACK_WORDS[String(st || '').toUpperCase()] || String(st || '');
+function trackLine(st, at) {
+  if (!st) return '';
+  const ago = at ? Math.round((Date.now() - at) / 60000) : null;
+  const when = ago == null ? '' : ago < 2 ? 'just now' : ago < 60 ? `${ago} min ago` : ago < 1440 ? `${Math.round(ago / 60)} h ago` : `${Math.round(ago / 1440)} d ago`;
+  return ` · ${trackWords(st)}${when ? ` (checked ${when})` : ''}`;
+}
 function deliveryBadge(s) {
   const d = s.delivery;
   if (!d) return null;
@@ -839,6 +850,7 @@ async function loadHistory() {
   if (!list.length) { box.append(el('div', { class: 'empty' }, q ? 'Nothing matches that search.' : 'No shipments yet. Labels you buy show up here.')); return; }
   for (const s of list) {
     const trackOut = el('div', { class: 'small muted' });
+    const trackSpan = el('span', {}, trackLine(s.tracking_status, s.tracking_updated_at));
     box.append(el('div', { class: 'list-item' },
       el('div', { class: 'top' },
         el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', whoEls(s, 'RETURN · ')),
@@ -846,14 +858,15 @@ async function loadHistory() {
       deliveryBadge(s),
       el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · order ${s.order_number || '—'} · ${s.carrier || ''} ${s.service || ''}${s.selected_rate?.account_label ? ` (${s.selected_rate.account_label})` : ''} ${s.amount ? money(s.amount, s.currency) : ''}${s.test_mode ? ' · TEST' : ''}${s.created_by ? ' · ' + s.created_by : ''}`),
       s.tracking_number ? el('div', { class: 'small' }, 'Tracking: ', s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number,
-        s.tracking_status ? ` · ${s.tracking_status}` : '') : null,
+        trackSpan) : null,
       s.status === 'error' && s.notes ? msg('bad', s.notes) : null,
       trackOut,
       s.status === 'purchased' ? el('div', { class: 'row wrap' },
         labelLinks(s),
         el('button', { onclick: (e) => busy(e.target, async () => {
           const r = await api('POST', `/api/shipments/${s.id}/track`);
-          clear(trackOut).append(`${r.tracking.status}${r.tracking.details ? ' — ' + r.tracking.details : ''}${r.tracking.eta ? ' · ETA ' + new Date(r.tracking.eta).toLocaleDateString() : ''}`);
+          trackSpan.textContent = trackLine(r.tracking.status, Date.now());
+          clear(trackOut).append(`${r.tracking.details || trackWords(r.tracking.status)}${r.tracking.eta ? ' · ETA ' + new Date(r.tracking.eta).toLocaleDateString() : ''}`);
         }) }, 'Track'),
         el('button', { onclick: () => reship(s) }, 'Reship'),
         s.kind === 'outbound' ? el('button', { onclick: () => startReturnFor(s) }, 'Return label') : null,

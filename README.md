@@ -94,6 +94,14 @@ npm test
 
 Database: SQLite file in `DATA_DIR` (default `./data`). Back it up from the Render disk or by exporting CSV from History.
 
+## Live tracking updates (optional, free)
+
+Without this, tracking is checked every 4 hours until the first carrier scan, then about once a day (2¢ per check). With Shippo's webhook, each scan arrives within minutes at no charge:
+
+1. Render → your service → Environment → add `SHIPPO_WEBHOOK_TOKEN` = a random string of 20+ letters and numbers. Save (the site restarts).
+2. Shippo dashboard → Settings → Webhooks → Add webhook. Event: **Track Updated**. Mode: **Live**. URL: `https://<your site>/api/shippo/track-webhook/<the same token>`.
+3. Keep the token private: anyone with the full URL could post status updates.
+
 ## Shippo API costs (API Starter plan, from Shippo's pricing page, Dec 2026)
 
 | What | Cost | When this app uses it |
