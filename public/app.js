@@ -570,6 +570,15 @@ function arrivalText(r) {
   if (r.estimated_days == null) return r.duration_terms || 'No delivery estimate from the carrier';
   return `Arrives ${fmtDay(arrivalDate(r.estimated_days))} · ${r.estimated_days} business day${r.estimated_days === 1 ? '' : 's'}`;
 }
+/** Shipment lists: company first, contact name after it in grey; contact alone if there is no company. */
+function whoEls(s, retPrefix) {
+  const r = s.recipient || {};
+  const company = (r.company || '').trim(), name = (r.name || '').trim();
+  const pre = s.kind === 'return' ? retPrefix : '';
+  if (company) return el('span', {}, el('strong', {}, pre + company), name && name.toLowerCase() !== company.toLowerCase() ? el('span', { class: 'muted small' }, ' · ' + name) : null);
+  return el('strong', {}, pre + (name || '—'));
+}
+
 function deliveryBadge(s) {
   const d = s.delivery;
   if (!d) return null;
@@ -768,7 +777,7 @@ async function loadQuotes() {
   for (const s of list) {
     const cheapest = s.rates?.length ? s.rates.reduce((a, b) => (Number(a.amount) <= Number(b.amount) ? a : b)) : null;
     box.append(el('div', { class: 'list-item' },
-      el('div', { class: 'top' }, el('strong', {}, `${s.kind === 'return' ? 'RETURN · ' : ''}${s.recipient.name || s.recipient.company}`),
+      el('div', { class: 'top' }, whoEls(s, 'RETURN · '),
         el('span', { class: 'muted small' }, fmtDate(s.created_at))),
       el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · ${s.parcels.length} pkg · order ${s.order_number || '—'}${s.test_mode ? ' · TEST' : ''}`),
       cheapest ? el('div', { class: 'small' }, `Cheapest ${money(cheapest.amount)} · ${cheapest.carrier} ${cheapest.service} · ${arrivalText(cheapest)}`) : null,
@@ -832,7 +841,7 @@ async function loadHistory() {
     const trackOut = el('div', { class: 'small muted' });
     box.append(el('div', { class: 'list-item' },
       el('div', { class: 'top' },
-        el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', el('strong', {}, `${s.kind === 'return' ? 'RETURN · ' : ''}${s.recipient.name || s.recipient.company}`)),
+        el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', whoEls(s, 'RETURN · ')),
         el('span', { class: 'muted small' }, fmtDate(s.created_at))),
       deliveryBadge(s),
       el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · order ${s.order_number || '—'} · ${s.carrier || ''} ${s.service || ''}${s.selected_rate?.account_label ? ` (${s.selected_rate.account_label})` : ''} ${s.amount ? money(s.amount, s.currency) : ''}${s.test_mode ? ' · TEST' : ''}${s.created_by ? ' · ' + s.created_by : ''}`),
@@ -1148,7 +1157,7 @@ async function loadHome() {
   $('#homeDelayedCard').classList.toggle('hidden', !late.length);
   for (const s of late.slice(0, 5)) {
     lbox.append(el('div', { class: 'list-item' },
-      el('div', { class: 'top' }, el('strong', {}, `${s.kind === 'return' ? 'Return · ' : ''}${s.recipient.name || s.recipient.company}`), el('span', { class: 'muted small' }, fmtDate(s.created_at))),
+      el('div', { class: 'top' }, whoEls(s, 'Return · '), el('span', { class: 'muted small' }, fmtDate(s.created_at))),
       deliveryBadge(s),
       el('div', { class: 'muted small' }, `${s.carrier || ''} ${s.service || ''} · `, s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number || '')));
   }
@@ -1162,7 +1171,7 @@ async function loadHome() {
   for (const s of recent) {
     box.append(el('div', { class: 'list-item' },
       el('div', { class: 'top' },
-        el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', el('strong', {}, `${s.kind === 'return' ? 'Return · ' : ''}${s.recipient.name || s.recipient.company}`)),
+        el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', whoEls(s, 'Return · ')),
         el('span', { class: 'muted small' }, fmtDate(s.created_at))),
       deliveryBadge(s),
       el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · ${s.carrier || ''} ${s.service || ''}${s.tracking_number ? ' · ' + s.tracking_number : ''}${s.test_mode ? ' · TEST' : ''}`),
