@@ -73,6 +73,7 @@ const devicesTab = initDeviceList(devHelpers);
 // Device list attached to the order on New shipment.
 const shipDevices = mountDeviceList($('#shipDevicesMount'), devHelpers, {
   compact: true,
+  linked: true,
   removeLabel: 'Remove from order',
   confirmRemove: 'Remove the device list from this order?',
   woFallback: () => $('#orderNumber').value,
@@ -752,7 +753,7 @@ $('#saveQuoteBtn').addEventListener('click', () => {
 /** History: download the order's device list, or attach one after the label was bought. */
 function deviceListButtons(s, reload) {
   const n = s.device_list?.rows?.length || 0;
-  if (n) return el('a', { class: 'button', href: `/api/shipments/${s.id}/devices.xlsx`, download: '', title: `${s.device_list.wo || s.order_number || ''} - Devices.xlsx` }, `Devices (${n})`);
+  if (n) return el('a', { class: 'button', href: `/api/shipments/${s.id}/devices.xlsx`, download: '', title: `${s.order_number || s.device_list.wo || ''} - Devices.xlsx` }, `Devices (${n})`);
   const pick = el('input', { type: 'file', class: 'hidden', accept: '.xlsx,.csv,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' });
   const btn = el('button', { type: 'button', onclick: () => pick.click() }, 'Add device list');
   pick.addEventListener('change', () => busy(btn, async () => {
@@ -761,8 +762,8 @@ function deviceListButtons(s, reload) {
     const form = new FormData();
     form.append('file', f, f.name);
     const r = await api('POST', '/api/device-list', undefined, { form });
-    const wo = (prompt(`${r.rows.length} device(s) found. Work order # for this order:`, s.order_number || '') || '').trim();
-    if (!wo) { toast('Not attached: a work order # is needed.'); return; }
+    const wo = s.order_number || (prompt(`${r.rows.length} device(s) found. This shipment has no Order #. Order # for the file name:`, '') || '').trim();
+    if (!wo) { toast('Not attached: an Order # is needed for the file name.'); return; }
     await api('PUT', `/api/shipments/${s.id}/device-list`, { device_list: { wo, columns: r.columns, rows: r.rows, file_name: f.name } });
     toast(`Device list attached (${r.rows.length})`);
     reload();

@@ -40,3 +40,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-15 | 10:56 AM | New Device list tab (own module): portal device export → "WO# - Devices.xlsx" with ID, Serial Number, SIM (+ External Serial Number only when filled) |
 | 2026-12-15 | 10:57 AM | Quotes: tick several (or Select all) and Delete selected |
 | 2026-12-15 | 11:02 AM | Device list button on New shipment: attach the portal export to the order (saved with drafts, quotes and the label); History: Devices (n) download or Add device list after buying |
+| 2026-12-15 | 11:05 AM | Device list file name uses the Order # (no separate work order box on the shipment) |

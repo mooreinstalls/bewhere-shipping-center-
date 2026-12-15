@@ -3,7 +3,8 @@
 // (ID, Serial Number, SIM, and External Serial Number when filled in).
 //
 // mountDeviceList() builds the panel inside `root`. It is used on its own tab
-// and on the New shipment page, where the list is saved with the order.
+// and on the New shipment page, where the list is saved with the order and the
+// file is named after the order's Order # (opts.linked).
 
 const cleanWo = (v) => String(v || '').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim();
 
@@ -23,18 +24,20 @@ export function mountDeviceList(root, h, opts = {}) {
   const preview = el('div');
   const dl = el('button', { class: 'btn primary', type: 'button' }, 'Download device list');
   const remove = el('button', { class: 'btn', type: 'button' }, opts.removeLabel || 'Start over');
-  const woLabel = el('label', {}, 'Work order #', wo);
+  const woLabel = el('label', {}, 'Order #', wo);
+  const linkedNote = el('p', { class: 'small muted' });
 
   root.replaceChildren(
     opts.intro ? el('p', { class: 'muted small' }, opts.intro) : '',
-    el('div', { class: 'grid' }, woLabel), drop, msgs, preview, el('div', { class: 'row wrap' }, dl, remove));
+    opts.linked ? linkedNote : el('div', { class: 'grid' }, woLabel), drop, msgs, preview, el('div', { class: 'row wrap' }, dl, remove));
 
-  const woValue = () => cleanWo(wo.value) || cleanWo(woFallback());
+  const woValue = () => (opts.linked ? cleanWo(woFallback()) : cleanWo(wo.value) || cleanWo(woFallback()));
   const fileName = () => `${woValue()} - Devices.xlsx`;
 
   function render() {
     clear(msgs); clear(preview);
     wo.placeholder = cleanWo(woFallback()) || 'e.g. 131';
+    linkedNote.textContent = woValue() ? `File name uses the Order #: “${fileName()}”` : 'File name uses the Order # (step 2, Ship to).';
     if (list && wo.value !== (list.wo || '') && document.activeElement !== wo) wo.value = list.wo || '';
     drop.classList.toggle('hidden', !!list);
     remove.classList.toggle('hidden', !list);
@@ -43,7 +46,7 @@ export function mountDeviceList(root, h, opts = {}) {
     dl.textContent = woValue() ? `Download “${fileName()}”` : 'Download device list';
     if (!list) return;
     for (const w of list.warnings || []) msgs.append(msg('warn', w));
-    if (!woValue()) msgs.append(msg('info', 'Enter the work order # to download.'));
+    if (!woValue()) msgs.append(msg('info', opts.linked ? 'Enter the Order # (step 2, Ship to) to download.' : 'Enter the Order # to download.'));
     const tbl = table(list.columns, list.rows.map((r) => el('tr', {}, r.map((v) => el('td', {}, v)))));
     const summary = `${list.rows.length} device${list.rows.length === 1 ? '' : 's'}${list.file_name ? ` from ${list.file_name}` : ''}`;
     preview.append(opts.compact
@@ -97,7 +100,7 @@ export function mountDeviceList(root, h, opts = {}) {
 /** The Device list tab. */
 export function initDeviceList(h) {
   const panel = mountDeviceList(h.$('#devicesMount'), h, {
-    intro: 'Make the device list for assigning devices to a customer account. Export the devices from the BeWhere portal, add the export here, and download a file with only ID, Serial Number and SIM (plus External Serial Number when the devices have one). To keep it with an order, use the Device list button on New shipment.',
+    intro: 'Make the device list for assigning devices to a customer account. Export the devices from the BeWhere portal, add the export here, and download “Order# - Devices.xlsx” with only ID, Serial Number and SIM (plus External Serial Number when the devices have one). To keep it with an order, use the Device list button on New shipment.',
   });
   return panel;
 }

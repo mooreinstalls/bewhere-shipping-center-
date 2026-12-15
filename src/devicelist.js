@@ -79,7 +79,7 @@ deviceListRouter.post('/device-list', sheetUpload.single('file'), wrap((req, res
   const list = buildDeviceList(req.file);
   const wo = cleanWo(req.body?.wo);
   if (req.query.format !== 'xlsx') return res.json({ ...list, wo, file_name: req.file.originalname });
-  if (!wo) throw bad('Enter the work order number first.');
+  if (!wo) throw bad('Enter the Order # first.');
   sendXlsx(res, list, wo);
 }));
 
@@ -87,7 +87,7 @@ deviceListRouter.post('/device-list', sheetUpload.single('file'), wrap((req, res
 deviceListRouter.post('/device-list/xlsx', wrap((req, res) => {
   const list = cleanDeviceList(req.body?.device_list);
   if (!list) throw bad('No devices to download.');
-  if (!list.wo) throw bad('Enter the work order number first.');
+  if (!list.wo) throw bad('Enter the Order # first.');
   sendXlsx(res, list, list.wo);
 }));
 
@@ -96,7 +96,7 @@ deviceListRouter.get('/shipments/:id/devices.xlsx', wrap((req, res) => {
   const s = getShipment(Number(req.params.id));
   const list = s?.device_list;
   if (!list?.rows?.length) throw Object.assign(new Error('This shipment has no device list.'), { status: 404 });
-  sendXlsx(res, list, list.wo || s.order_number || `Shipment ${s.id}`);
+  sendXlsx(res, list, cleanWo(s.order_number) || list.wo || `Shipment ${s.id}`);
 }));
 
 // Attach, replace or remove (device_list: null) the list on a shipment, also after the label is bought.
