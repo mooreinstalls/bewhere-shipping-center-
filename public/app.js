@@ -249,6 +249,11 @@ document.addEventListener('paste', (e) => {
 
 /** Images (incl. iPhone HEIC) → JPEG ≤2000px via canvas; PDFs pass through. */
 async function prepareFile(f) {
+  if (/\.(xlsx|xls|csv)$/i.test(f.name) || /spreadsheetml|ms-excel|csv/.test(f.type)) {
+    if (f.size > 15 * 1024 * 1024) throw new Error('Spreadsheet is larger than 15 MB');
+    const ext = (/\.(\w+)$/.exec(f.name)?.[1] || 'xlsx').toLowerCase();
+    return { blob: f, name: f.name, type: f.type, preview: null, badge: ext.toUpperCase() };
+  }
   if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
     if (f.size > 15 * 1024 * 1024) throw new Error('PDF is larger than 15 MB');
     return { blob: f, name: f.name, type: 'application/pdf', preview: null };
@@ -275,7 +280,7 @@ function renderFiles() {
   const box = clear($('#fileList'));
   ship.files.forEach((f, i) => {
     box.append(el('div', { class: 'file', title: f.name },
-      f.preview ? el('img', { src: f.preview, alt: f.name }) : el('span', {}, 'PDF', el('br'), f.name.slice(0, 18)),
+      f.preview ? el('img', { src: f.preview, alt: f.name }) : el('span', {}, f.badge || 'PDF', el('br'), f.name.slice(0, 18)),
       el('button', { onclick: () => { ship.files.splice(i, 1); renderFiles(); }, 'aria-label': 'Remove' }, '×')));
   });
 }

@@ -34,3 +34,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-11 | 6:07 PM | Fix: UPS label showed Douglassville in the top-left. The return address now matches the ship-from (Conshohocken by default) |
 | 2026-12-15 | 9:15 AM | History, Quotes and Home lists show the company name first (contact in grey); contact name only when there is no company |
 | 2026-12-15 | 9:18 AM | Tracking shows plain words ("In transit", "Label created, not scanned yet") and when it was last checked; Track updates the line; unscanned labels re-checked every 4 h; optional free Shippo webhook for live updates |
+| 2026-12-15 | 10:31 AM | Order intake reads Excel (.xlsx) and CSV files by drag-and-drop or Add files; old .xls asks to re-save as .xlsx |

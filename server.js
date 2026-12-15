@@ -16,6 +16,7 @@ import * as shippo from './src/shippo.js';
 import { suggestPackages, MODES } from './src/packing.js';
 import { parseLabeled, extractWithAI, finalize, aiAvailable, REQUIRED_ADDRESS_FIELDS } from './src/extract.js';
 import { extractText, getDocumentProxy } from 'unpdf';
+import { isSheet, isOldXls, sheetToText } from './src/sheet.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -395,13 +396,25 @@ app.get('/api/carrier-accounts', requireAdmin, wrap(async (_req, res) => res.jso
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024, files: 12 },
-  fileFilter: (_req, f, cb) => cb(null, ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(f.mimetype)),
+  fileFilter: (_req, f, cb) => cb(null, ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(f.mimetype) || isSheet(f) || isOldXls(f)),
 });
 
 app.post('/api/extract', upload.array('files', 12), wrap(async (req, res) => {
-  const text = String(req.body?.text || '').slice(0, 50_000);
-  const files = req.files || [];
-  if (!text.trim() && !files.length) throw bad('Paste an order or attach files first.');
+  const pasted = String(req.body?.text || '').slice(0, 50_000);
+  const uploads = req.files || [];
+  if (!pasted.trim() && !uploads.length) throw bad('Paste an order or attach files first.');
+  // Spreadsheets are turned into text and read like a pasted order.
+  const sheetWarnings = [];
+  const sheetTexts = [];
+  for (const f of uploads) {
+    if (isOldXls(f)) sheetWarnings.push(`${f.originalname}: old Excel format (.xls). Open it and use File → Save As → Excel Workbook (.xlsx), then add that file.`);
+    else if (isSheet(f)) {
+      try { sheetTexts.push(sheetToText(f)); } catch (e) { sheetWarnings.push(e.message); }
+    }
+  }
+  const files = uploads.filter((f) => !isSheet(f) && !isOldXls(f));
+  const text = [pasted, ...sheetTexts].filter((t) => t.trim()).join('\n\n').slice(0, 80_000);
+  if (!text.trim() && !files.length) throw bad(sheetWarnings[0] || 'Nothing could be read from those files.');
   const devices = listDevices();
   // Read the text layer of PDFs so labeled orders work even without AI.
   const pdfTexts = [];
@@ -424,6 +437,7 @@ app.post('/api/extract', upload.array('files', 12), wrap(async (req, res) => {
   const hasImages = files.some((f) => f.mimetype !== 'application/pdf') || (files.length > 0 && !pdfTexts.length);
   const result = finalize({ local, ai, text: allText, hadFiles: hasImages, devices });
   if (aiError) result.warnings.unshift(aiError);
+  result.warnings.unshift(...sheetWarnings);
   db.prepare('INSERT INTO orders(created_at, order_number, raw_text, extraction, recipient, items) VALUES(?,?,?,?,?,?)')
     .run(Date.now(), result.order_number, allText.slice(0, 50_000), JSON.stringify({ ai, local }), JSON.stringify(result.recipient), JSON.stringify(result.items));
   res.json(result);

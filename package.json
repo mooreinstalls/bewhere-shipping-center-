@@ -17,6 +17,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",
     "express": "^4.22.3",
+    "fflate": "^0.8.4",
     "helmet": "^8.3.1",
     "multer": "^2.5.0",
     "pdf-lib": "^1.17.1",

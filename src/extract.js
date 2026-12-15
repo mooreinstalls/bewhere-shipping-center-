@@ -73,6 +73,11 @@ export function splitAddress(value) {
 const IGNORE_RE = /\b(subscription|subscr\.?|monthly fee|annual plan|service plan|data plan|shipping(?! ?(?:address|to\b|contact|method|instructions))|freight|delivery fee|handling|sales tax|tax|vat|gst|subtotal|total|discount)\b/i;
 const DEVICE_LABEL_RE = /device|sku|product|item|qty|quantity|hardware|model/i;
 
+/** For spreadsheets: which order field a column/row heading names, if any. */
+export function fieldForLabel(text) { return LABEL_TO_FIELD.get(normLabel(String(text || ''))) || null; }
+export const isDeviceHeading = (text) => DEVICE_LABEL_RE.test(String(text || '')) && !/qty|quantity/i.test(String(text || ''));
+export const isQtyHeading = (text) => /^\s*(qty|quantity|units?|count|#\s*of\s*units)\b/i.test(String(text || ''));
+
 function findQuantity(value) {
   const v = String(value);
   return v.match(/\((\d{1,4})\)/)?.[1]                    // "(2)"
