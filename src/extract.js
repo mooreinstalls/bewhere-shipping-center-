@@ -23,8 +23,8 @@ const LABELS = {
   phone: ['customer contact cell', 'customer contact phone', 'contact cell', 'contact phone', 'phone', 'phone number', 'cell', 'mobile', 'telephone', 'tel'],
   email: ['customer contact email', 'contact email', 'email', 'email address', 'e-mail'],
   full_address: ['shipping address', 'ship to address', 'ship to', 'delivery address', 'ship address'],
-  street1: ['address', 'address 1', 'address line 1', 'street', 'street address'],
-  street2: ['address 2', 'address line 2', 'suite', 'apt', 'unit'],
+  street1: ['address', 'address 1', 'address line 1', 'address line one', 'street', 'street address'],
+  street2: ['address 2', 'address line 2', 'address line two', 'suite', 'apt', 'unit'],
   city: ['city', 'town'],
   state: ['state', 'state/province', 'province', 'region'],
   zip: ['zip', 'zip code', 'zip/postal code', 'postal code', 'postcode'],
@@ -132,6 +132,15 @@ export function parseLabeled(text, devices) {
         continue;
       }
       if (field === 'state') { if (!recipient.state) recipient.state = normalizeState(value); continue; }
+      // "Honolulu Board of Water Supply - Attn: Brian Medeiros" → company + contact (both written out, nothing guessed).
+      if (field === 'name') {
+        const attn = value.match(/^(.+?)\s*(?:[-–—,/|]\s*)?\b(?:attn|attention|c\/o)\b[:.]?\s*(.+)$/i);
+        if (attn && attn[1].trim() && attn[2].trim()) {
+          if (!recipient.company) recipient.company = attn[1].trim();
+          if (!recipient.name) recipient.name = attn[2].trim();
+          continue;
+        }
+      }
       if (field === 'email') { const e = value.match(/[^\s<>()]+@[^\s<>()]+\.[a-z]{2,}/i); if (!recipient.email && e) recipient.email = e[0]; continue; }
       if (!recipient[field]) recipient[field] = value;
       continue;
@@ -164,6 +173,9 @@ Rules:
 - Country: use a 2-letter ISO code only if the country is written or the address is unmistakably a US address with a US state and ZIP; otherwise leave it empty and list it as missing.
 - Products: list every physical device line. Map each to one of the device codes: BeMini, BeSol+, BeTen, BeBat. "B4 BeSol+" maps to BeSol+, "B4 BeTen+" and "BeTen+" map to BeTen. Use UNKNOWN if it is not clearly one of these. quantity is the number of units; use 0 if it is not shown.
 - Ignore subscription fees, service/data plans, shipping charges, taxes, discounts and totals; list those lines in ignored_lines.
+- "BeSol+ First Net Bundle", "BeSol+ FirstNet" and "BeSol+ Asset Tracker" are BeSol+ devices. "BEWSUPP New Account" is an account/support fee, not a device: ignore it.
+- A contact written as "<organization> - Attn: <person>" means company = the organization and name = the person.
+- AT&T Fleet Management (AFM) order sheets: the ship-to is the "Shipping Address" block (Ship to Name, Address 1, City, State, Zip), the company is "Company/Customer Name", and devices are the "Asset Device" rows with their QTY. Ignore FAN/BAN numbers, AT&T contacts, service plans and data plans.
 - Put anything the clerk should double-check (illegible text, conflicting addresses, multiple ship-to addresses) in warnings.`;
 
 function buildSchema(codes) {

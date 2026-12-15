@@ -35,3 +35,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-15 | 9:15 AM | History, Quotes and Home lists show the company name first (contact in grey); contact name only when there is no company |
 | 2026-12-15 | 9:18 AM | Tracking shows plain words ("In transit", "Label created, not scanned yet") and when it was last checked; Track updates the line; unscanned labels re-checked every 4 h; optional free Shippo webhook for live updates |
 | 2026-12-15 | 10:31 AM | Order intake reads Excel (.xlsx) and CSV files by drag-and-drop or Add files; old .xls asks to re-save as .xlsx |
+| 2026-12-15 | 10:48 AM | Reads the AT&T Fleet Management (AFM) Order Sheet: ship-to block + Asset Order devices; hidden tabs skipped; "Company - Attn: Name" split; BeSol+ First Net = BeSol+ |

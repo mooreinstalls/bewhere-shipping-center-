@@ -40,6 +40,93 @@ function colIndex(ref) {
   return n - 1;
 }
 
+/** One worksheet → rows of cell text; rows[i][j] is row i+1, column j (A = 0). */
+function sheetRows(xml, shared) {
+  const rows = [];
+  for (const rowM of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
+    const rn = Number(/\br="(\d+)"/.exec(rowM[1])?.[1]) || rows.length + 1;
+    if (rn > MAX_ROWS_PER_SHEET) break;
+    const cells = [];
+    for (const c of rowM[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const attrs = c[1];
+      const body = c[2] || '';
+      const type = /\bt="([^"]+)"/.exec(attrs)?.[1];
+      const v = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
+      let val = '';
+      if (type === 's') val = shared[Number(v)] ?? '';
+      else if (type === 'inlineStr') val = textOf(body);
+      else if (type === 'b') val = v === '1' ? 'TRUE' : 'FALSE';
+      else if (v != null) val = decode(v);
+      const idx = colIndex(/\br="([A-Z]+\d+)"/.exec(attrs)?.[1]) ?? cells.length;
+      if (idx > 200) continue;
+      cells[idx] = String(val).replace(/[\t\r\n]+/g, ' ').trim();
+    }
+    rows[rn - 1] = Array.from(cells, (x) => x ?? '');
+  }
+  return Array.from(rows, (r) => r || []);
+}
+
+// ---------- Known order forms ----------
+
+/** Value to the right of the first cell whose text matches `label` (same row). */
+function valueRightOf(rows, label) {
+  for (const row of rows) {
+    const i = row.findIndex((c) => label.test(c));
+    if (i >= 0) return row.slice(i + 1).find((c) => c && !label.test(c)) || '';
+  }
+  return '';
+}
+
+/**
+ * AT&T Fleet Management (AFM) Order Sheet, the one BeWhere customers attach in
+ * the BeWhere portal. Ship-to: tab "1) Account and Contact info", block
+ * "Shipping Address". Devices: tab "3) Asset Order" (Asset Device + QTY);
+ * Geotab devices on tab "2) AFM Order - Vehicle List" are listed as notes
+ * because they don't ship from BeWhere. Service/data plans are not shipped.
+ */
+function readAfmOrderSheet(tabs) {
+  const acct = tabs.find((t) => /account and contact info/i.test(t.name));
+  if (!acct || !acct.rows.some((r) => r.some((c) => /AT&T Fleet Management Order Sheet/i.test(c)))) return null;
+  const R = acct.rows;
+  const lines = ['AT&T Fleet Management (AFM) order sheet'];
+  const add = (label, re) => { const v = valueRightOf(R, re); if (v) lines.push(`${label}: ${v}`); };
+  add('Company', /^\s*company\s*\/\s*customer name/i);
+  add('Ship to name', /^\s*ship to name/i);
+  add('Phone', /^\s*ship to phone/i);
+  add('Email', /^\s*ship to e-?mail/i);
+  add('Address 1', /^\s*address 1\b/i);
+  add('Address 2', /^\s*address 2\b/i);
+  add('City', /^\s*city\s*:?\s*$/i);
+  add('State', /^\s*state\s*:?\s*$/i);
+  add('Zip', /^\s*zip\s*:?\s*$/i);
+  add('Country', /^\s*country\s*:?\s*$/i);
+
+  const items = [];
+  const others = [];
+  const table = (tab, devRe, qtyRe) => {
+    if (!tab) return;
+    const h = tab.rows.findIndex((r) => r.some((c) => devRe.test(c)));
+    if (h < 0) return;
+    const dc = tab.rows[h].findIndex((c) => devRe.test(c));
+    const qc = qtyRe ? tab.rows[h].findIndex((c) => qtyRe.test(c)) : -1;
+    for (const r of tab.rows.slice(h + 1)) {
+      const dev = String(r[dc] || '').replace(/^\s*device\s*:\s*/i, '').trim();
+      if (!dev) continue;
+      const q = qc >= 0 ? String(r[qc] || '').trim() : '1';
+      (qtyRe ? items : others).push(`${dev}${/^\d{1,4}$/.test(q) ? ` (${q})` : ''}`);
+    }
+  };
+  table(tabs.find((t) => /asset order/i.test(t.name)), /^\s*asset device\s*$/i, /^\s*qty\s*$/i);
+  table(tabs.find((t) => /vehicle list/i.test(t.name)), /^\s*go device\s*$/i, null);
+  for (const i of items) lines.push(`Device: ${i}`);
+  if (others.length) lines.push(`Note: also on the form, not shipped by BeWhere: ${others.join(', ')}`);
+  return lines.join('\n');
+}
+
+function readKnownForm(tabs) {
+  return readAfmOrderSheet(tabs);
+}
+
 function xlsxToText(buffer) {
   let total = 0;
   const files = unzipSync(new Uint8Array(buffer), {
@@ -64,35 +151,21 @@ function xlsxToText(buffer) {
     const name = decode(/\bname="([^"]*)"/.exec(m[0])?.[1] || '');
     const rid = /\br:id="([^"]+)"/.exec(m[0])?.[1];
     const target = String(rels[rid] || '').replace(/^\/?(xl\/)?/, 'xl/');
-    return { name, file: target };
+    const hidden = /\bstate="(hidden|veryHidden)"/.test(m[0]);
+    return { name, file: target, hidden };
   }).filter((s) => files[s.file]);
-  if (!sheets.length) sheets = Object.keys(files).filter((n) => n.startsWith('xl/worksheets/')).sort().map((file, i) => ({ name: `Sheet ${i + 1}`, file }));
+  if (!sheets.length) sheets = Object.keys(files).filter((n) => n.startsWith('xl/worksheets/')).sort().map((file, i) => ({ name: `Sheet ${i + 1}`, file, hidden: false }));
+  // Hidden tabs are usually dropdown/lookup lists, not the order itself.
+  const visible = sheets.filter((sh) => !sh.hidden);
+  const tabs = (visible.length ? visible : sheets).map((sh) => ({ name: sh.name, rows: sheetRows(read(sh.file), shared) }));
+
+  const known = readKnownForm(tabs);
+  if (known) return known;
 
   const out = [];
-  for (const sh of sheets) {
-    const xml = read(sh.file);
-    const lines = [];
-    for (const rowM of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
-      if (lines.length >= MAX_ROWS_PER_SHEET) break;
-      const cells = [];
-      for (const c of rowM[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-        const attrs = c[1];
-        const body = c[2] || '';
-        const type = /\bt="([^"]+)"/.exec(attrs)?.[1];
-        const v = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
-        let val = '';
-        if (type === 's') val = shared[Number(v)] ?? '';
-        else if (type === 'inlineStr') val = textOf(body);
-        else if (type === 'b') val = v === '1' ? 'TRUE' : 'FALSE';
-        else if (v != null) val = decode(v);
-        const idx = colIndex(/\br="([A-Z]+\d+)"/.exec(attrs)?.[1]) ?? cells.length;
-        if (idx > 200) continue;
-        cells[idx] = String(val).replace(/[\t\r\n]+/g, ' ').trim();
-      }
-      const row = Array.from(cells, (x) => x ?? '');
-      if (row.some((x) => x)) lines.push(row);
-    }
-    if (lines.length) out.push(`Sheet: ${sh.name}\n${rowsToText(lines)}`);
+  for (const t of tabs) {
+    const lines = t.rows.filter((r) => r.some((x) => x));
+    if (lines.length) out.push(`Sheet: ${t.name}\n${rowsToText(lines)}`);
   }
   return out.join('\n\n');
 }

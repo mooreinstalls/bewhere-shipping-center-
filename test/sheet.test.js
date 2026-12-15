@@ -40,3 +40,51 @@ test('file type detection and bad files', () => {
   assert.ok(isOldXls({ originalname: 'a.xls', mimetype: 'application/vnd.ms-excel' }));
   assert.throws(() => sheetToText({ originalname: 'x.xlsx', mimetype: '', buffer: Buffer.from('nope') }), /could not be read/);
 });
+
+// Made-up data in the layout of the AT&T Fleet Management Order Sheet.
+function workbook(tabs) {
+  const files = { 'xl/_rels/workbook.xml.rels': '', 'xl/workbook.xml': '' };
+  let rels = '<Relationships>', wb = '<workbook><sheets>';
+  tabs.forEach((t, n) => {
+    rels += `<Relationship Id="rId${n + 1}" Target="worksheets/sheet${n + 1}.xml"/>`;
+    wb += `<sheet name="${t.name}" sheetId="${n + 1}"${t.hidden ? ' state="hidden"' : ''} r:id="rId${n + 1}"/>`;
+    const body = Object.entries(t.cells).reduce((acc, [ref, v]) => {
+      const rn = Number(ref.replace(/^[A-Z]+/, ''));
+      (acc[rn] ||= []).push(cell(ref, v)); return acc;
+    }, {});
+    files[`xl/worksheets/sheet${n + 1}.xml`] = `<worksheet><sheetData>${Object.entries(body).map(([rn, cs]) => `<row r="${rn}">${cs.join('')}</row>`).join('')}</sheetData></worksheet>`;
+  });
+  files['xl/_rels/workbook.xml.rels'] = rels + '</Relationships>';
+  files['xl/workbook.xml'] = wb + '</sheets></workbook>';
+  return Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)]))));
+}
+
+test('AT&T AFM order sheet: ship-to block and asset devices; plans and hidden tabs skipped', () => {
+  const buf = workbook([
+    { name: 'Account and Contact Data', hidden: true, cells: { A1: 'SKU: 4549N', A2: 'BeWhere BeSol' } },
+    { name: '1) Account and Contact info', cells: {
+      A1: 'AT&amp;T Fleet Management Order Sheet', E5: 'Shipping Address',
+      A6: 'Company/Customer Name: ', B6: 'Test Water Dept', E6: 'Ship to Name:', F6: 'Sam Example',
+      A7: 'FAN: ', B7: '11111111', E7: 'Ship to email:', F7: 'sam@example.org', E8: 'Ship to Phone:', F8: '555-010-0000',
+      E9: 'Address 1: ', F9: '1 Test Rd', E10: 'Address 2: ', E11: 'City: ', F11: 'Testville', E12: 'State: ', F12: 'HI', E13: 'Zip: ', F13: '96801',
+      A20: ' Name: ', B20: 'Primary Contact Person' } },
+    { name: '2) AFM Order - Vehicle LIst', cells: { G5: 'GO Device', A6: '1' } },
+    { name: '3) Asset Order', cells: {
+      B7: 'Asset Device', C7: 'Asset SKU', D7: 'QTY', E7: 'Service Plan', H7: 'Data Plan',
+      B8: 'Device: BeSol+ Asset Tracker', C8: '4496S', D8: 5, E8: 'BeSol + Bundle / 3rd Party', H8: 'AFM FN Asset Data',
+      B9: 'Device: BeTen Asset Tracker', D9: 2 } },
+  ]);
+  const text = sheetToText({ originalname: 'afm.xlsx', mimetype: '', buffer: buf });
+  assert.doesNotMatch(text, /SKU: 4549N/); // hidden tab
+  const r = parseLabeled(text, DEFAULT_DEVICES);
+  assert.deepEqual(r.recipient, { company: 'Test Water Dept', name: 'Sam Example', phone: '555-010-0000', email: 'sam@example.org',
+    street1: '1 Test Rd', city: 'Testville', state: 'HI', zip: '96801' });
+  assert.deepEqual(r.items.map((i) => [i.device, i.quantity]), [['BeSol+', 5], ['BeTen', 2]]);
+});
+
+test('"Company - Attn: Person" splits into company and contact', () => {
+  const r = parseLabeled('Contact Name: Test Water Dept - Attn: Sam Example\nProduct Type: BeSol+ First Net Bundle (5)', DEFAULT_DEVICES);
+  assert.equal(r.recipient.company, 'Test Water Dept');
+  assert.equal(r.recipient.name, 'Sam Example');
+  assert.deepEqual(r.items.map((i) => [i.device, i.quantity]), [['BeSol+', 5]]);
+});
