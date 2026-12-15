@@ -122,6 +122,26 @@ function cleanAddress(a, { requireAll = true, label = 'Address' } = {}) {
   }
   return out;
 }
+/**
+ * UPS/FedEx need a phone number for the shipper. The number is never made up:
+ * staff add it to the address (Settings → Addresses, or the "Other address" form).
+ */
+function needPhone(addr) {
+  if (String(addr?.phone || '').replace(/\D/g, '').length >= 7) return;
+  const saved = [getSetting('address.printed_sender'), getSetting('address.physical_origin')]
+    .some((x) => x && x.street1 === addr?.street1 && x.zip === addr?.zip);
+  const where = [addr?.company || addr?.name, addr?.city].filter(Boolean).join(', ') || 'the ship-from address';
+  throw bad(saved
+    ? `The ship-from address (${where}) has no phone number, and UPS/FedEx require one. An admin can add it in Settings → Addresses; then click Compare rates again.`
+    : `The ship-from address (${where}) has no phone number, and UPS/FedEx require one. Add it under Ship from → Other address, then click Compare rates again.`);
+}
+/** A stored ship-from that is one of the saved addresses gets their current details (e.g. a phone added since). */
+function currentSaved(addr) {
+  for (const x of [getSetting('address.printed_sender'), getSetting('address.physical_origin')]) {
+    if (x && addr && x.street1 === addr.street1 && x.zip === addr.zip) return x;
+  }
+  return addr;
+}
 function cleanParcels(parcels) {
   if (!Array.isArray(parcels) || !parcels.length) throw bad('Add at least one package.');
   if (parcels.length > 50) throw bad('Too many packages in one shipment (max 50).');
@@ -480,6 +500,7 @@ async function rateInto(shipment) {
 app.post('/api/rates', wrap(async (req, res) => {
   const b = req.body || {};
   const { from, returnTo } = chooseFrom(b);
+  needPhone(from);
   const s = insertShipment({
     status: 'quote', kind: 'outbound',
     order_number: String(b.order_number || '').slice(0, 60),
@@ -509,9 +530,13 @@ app.post('/api/shipments/:id/rerate', wrap(async (req, res) => {
   if (req.body?.recipient) patch.recipient = cleanAddress(req.body.recipient, { label: 'Recipient' });
   // Keep the ship-from chosen for this shipment (default, Douglassville or another address).
   if (s.kind === 'outbound') {
-    const from = s.sender || addresses().from;
+    const from = currentSaved(s.sender || addresses().from);
+    Object.assign(patch, { sender: from, return_address: from });
+  } else if (s.sender) {
+    const from = currentSaved(s.sender);
     Object.assign(patch, { sender: from, return_address: from });
   }
+  needPhone(patch.sender || s.sender);
   patch.status = 'quote';
   res.json(await rateInto(updateShipment(s.id, patch)));
 }));
@@ -524,6 +549,7 @@ app.post('/api/shipments/:id/buy', wrap(async (req, res) => {
   if (s.status === 'purchased') throw bad('This shipment already has a label.');
   let rate = (s.rates || []).find((r) => r.object_id === req.body?.rate_id);
   if (!rate) throw bad('Pick a rate first.');
+  needPhone(s.sender);
 
   // Physical verification is mandatory before any label purchase.
   const v = req.body?.verification || {};
@@ -570,6 +596,7 @@ app.post('/api/shipments/:id/return', wrap(async (req, res) => {
   const orig = getShipment(Number(req.params.id));
   if (!orig) throw Object.assign(new Error('Not found'), { status: 404 });
   const { physical } = addresses();
+  needPhone(physical);
   // Shippo return labels: keep address_from = our address, address_to = customer,
   // and set extra.is_return; the carrier label is produced customer → us.
   const s = insertShipment({
@@ -593,6 +620,7 @@ app.post('/api/shipments/:id/return', wrap(async (req, res) => {
 app.post('/api/returns', wrap(async (req, res) => {
   // Return label without an original shipment in history.
   const { from: physical } = chooseFrom(req.body || {}, { isReturn: true });
+  needPhone(physical);
   const s = insertShipment({
     status: 'quote', kind: 'return',
     order_number: String(req.body?.order_number || '').slice(0, 60),

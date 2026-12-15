@@ -42,3 +42,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-15 | 11:02 AM | Device list button on New shipment: attach the portal export to the order (saved with drafts, quotes and the label); History: Devices (n) download or Add device list after buying |
 | 2026-12-15 | 11:05 AM | Device list file name uses the Order # (no separate work order box on the shipment) |
 | 2026-12-15 | 11:11 AM | Order # box in the shipment's Device list panel (same value as Ship to's Order #) |
+| 2026-12-15 | 1:01 PM | Fix: label purchase failed (ship-from phone empty). App now checks the shipper phone before rates/purchase with a clear message; phone marked required in Settings and Other address; re-rating picks up a phone added in Settings |

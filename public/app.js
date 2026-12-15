@@ -1014,7 +1014,10 @@ async function startReturnFor(s) {
 function addrForm(root, addr) {
   clear(root);
   for (const f of ADDRESS_FIELDS) {
-    root.append(el('label', { class: ['name', 'company', 'street1', 'street2'].includes(f) ? 'span2' : '' }, f, el('input', { 'data-f': f, value: addr?.[f] || '' })));
+    const input = el('input', { 'data-f': f, value: addr?.[f] || '', type: f === 'phone' ? 'tel' : 'text' });
+    if (f === 'phone' && !addr?.phone) input.classList.add('missing');
+    root.append(el('label', { class: ['name', 'company', 'street1', 'street2'].includes(f) ? 'span2' : '' },
+      f === 'phone' ? 'phone (required by UPS/FedEx)' : f, input));
   }
 }
 const readAddr = (root) => Object.fromEntries(ADDRESS_FIELDS.map((f) => [f, $(`[data-f="${f}"]`, root).value.trim()]));

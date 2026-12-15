@@ -75,6 +75,7 @@ Add to iPhone home screen: open the site in Safari → Share → Add to Home Scr
 ## Data to double-check
 
 - **BeSol+ dimensions** (6 × 4.5 × 2.5 in): 20 units by that size don't fit by volume in the 16 × 4 × 18 factory carton (117%), and 15 don't fit in 16 × 10 × 6 (105%). The size is probably the retail box rather than the device. Your confirmed rules still win, but correct the size in Settings so computed suggestions get better.
+- **Phone on the BeWhere addresses**: UPS/FedEx refuse labels without a shipper phone. Enter it in Settings → Addresses for both addresses; the app stops before rating until it is there.
 - **BeMini factory carton weight** is TBD: weight is estimated and flagged until you enter it in Settings → Factory cartons.
 
 ## Local development
