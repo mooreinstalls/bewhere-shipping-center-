@@ -38,3 +38,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-15 | 10:48 AM | Reads the AT&T Fleet Management (AFM) Order Sheet: ship-to block + Asset Order devices; hidden tabs skipped; "Company - Attn: Name" split; BeSol+ First Net = BeSol+ |
 | 2026-12-15 | 10:56 AM | Fix: render.yaml forced SHIPPO_REQUIRE_TEST=true, which blocked the live key after the last deploy; now "false" |
 | 2026-12-15 | 10:56 AM | New Device list tab (own module): portal device export → "WO# - Devices.xlsx" with ID, Serial Number, SIM (+ External Serial Number only when filled) |
+| 2026-12-15 | 10:57 AM | Quotes: tick several (or Select all) and Delete selected |

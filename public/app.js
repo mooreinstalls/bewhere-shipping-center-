@@ -792,10 +792,35 @@ async function loadQuotes() {
   const list = await api('GET', '/api/shipments?status=quote');
   setQuoteCount(list.length);
   if (!list.length) { box.append(el('div', { class: 'empty' }, 'No saved quotes. Every rate check is saved here automatically.')); return; }
+  // Select several quotes and delete them together.
+  const checks = [];
+  const selectAll = el('input', { type: 'checkbox', 'aria-label': 'Select all quotes' });
+  const delSel = el('button', { class: 'btn danger small', disabled: true });
+  const syncSel = () => {
+    const n = checks.filter((c) => c.checked).length;
+    delSel.disabled = !n;
+    delSel.textContent = n ? `Delete selected (${n})` : 'Delete selected';
+    selectAll.checked = checks.length > 0 && n === checks.length;
+    selectAll.indeterminate = n > 0 && n < checks.length;
+  };
+  selectAll.addEventListener('change', () => { checks.forEach((c) => { c.checked = selectAll.checked; }); syncSel(); });
+  delSel.addEventListener('click', (e) => busy(e.target, async () => {
+    const ids = checks.filter((c) => c.checked).map((c) => Number(c.value));
+    if (!ids.length || !confirm(`Delete ${ids.length} quote${ids.length === 1 ? '' : 's'}? This cannot be undone.`)) return;
+    let failed = 0;
+    for (const id of ids) { try { await api('DELETE', `/api/shipments/${id}`); } catch { failed++; } }
+    toast(failed ? `Deleted ${ids.length - failed}; ${failed} could not be deleted` : `Deleted ${ids.length} quote${ids.length === 1 ? '' : 's'}`);
+    loadQuotes();
+  }));
+  box.append(el('div', { class: 'bulkbar' }, el('label', { class: 'check' }, selectAll, el('span', {}, `Select all (${list.length})`)), delSel));
+  syncSel();
   for (const s of list) {
+    const pick = el('input', { type: 'checkbox', value: String(s.id), 'aria-label': 'Select quote' });
+    pick.addEventListener('change', syncSel);
+    checks.push(pick);
     const cheapest = s.rates?.length ? s.rates.reduce((a, b) => (Number(a.amount) <= Number(b.amount) ? a : b)) : null;
     box.append(el('div', { class: 'list-item' },
-      el('div', { class: 'top' }, whoEls(s, 'RETURN · '),
+      el('div', { class: 'top' }, el('label', { class: 'pick' }, pick, whoEls(s, 'RETURN · ')),
         el('span', { class: 'muted small' }, fmtDate(s.created_at))),
       el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · ${s.parcels.length} pkg · order ${s.order_number || '—'}${s.test_mode ? ' · TEST' : ''}`),
       cheapest ? el('div', { class: 'small' }, `Cheapest ${money(cheapest.amount)} · ${cheapest.carrier} ${cheapest.service} · ${arrivalText(cheapest)}`) : null,

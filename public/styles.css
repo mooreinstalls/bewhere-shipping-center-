@@ -466,3 +466,9 @@ th { color: #7a8296; letter-spacing: .06em; }
 
 /* Device list is a desk task (portal export); keep the phone bar short. */
 @media (max-width: 760px) { .nav .desk-only { display: none; } }
+
+/* Quotes: pick several to delete */
+.bulkbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 4px 12px; border-bottom: 1px solid var(--line); }
+.bulkbar .check { margin: 0; }
+.list-item .pick { display: inline-flex; align-items: center; gap: 10px; margin: 0; cursor: pointer; font-weight: inherit; }
+.list-item .pick input, .bulkbar input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: #7c3aed; }
