@@ -25,7 +25,7 @@ export function mountDeviceList(root, h, opts = {}) {
   const preview = el('div');
   const dl = el('button', { class: 'btn primary', type: 'button' }, 'Download device list');
   const remove = el('button', { class: 'btn', type: 'button' }, opts.removeLabel || 'Start over');
-  const woLabel = el('label', {}, 'Order #', wo);
+  const woLabel = el('label', { class: 'span2 wo-label' }, 'Order #', wo);
   const linkedNote = el('p', { class: 'small muted' });
 
   root.replaceChildren(
@@ -103,8 +103,9 @@ export function mountDeviceList(root, h, opts = {}) {
 }
 
 /** The Device list tab. */
-export function initDeviceList(h) {
+export function initDeviceList(h, extra = {}) {
   const panel = mountDeviceList(h.$('#devicesMount'), h, {
+    ...extra,
     intro: 'Make the device list for assigning devices to a customer account. Export the devices from the BeWhere portal, add the export here, and download “Order# - Devices.xlsx” with only ID, Serial Number and SIM (plus External Serial Number when the devices have one). To keep it with an order, use the Device list button on New shipment.',
   });
   return panel;

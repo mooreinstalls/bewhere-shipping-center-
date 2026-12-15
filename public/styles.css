@@ -487,3 +487,6 @@ details.devlist summary { cursor: pointer; font-size: 13px; color: var(--ink-2);
 /* History: device list shown under the buttons */
 .devshow { flex: 1 1 100%; margin-top: 4px; order: 99; }
 .devshow .tablewrap { max-height: 320px; overflow: auto; }
+
+/* Device list: Order # box wide enough for long portal order numbers */
+.wo-label input { min-width: 260px; font-variant-numeric: tabular-nums; }

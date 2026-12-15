@@ -68,7 +68,7 @@ const calc = { qty: {}, mode: 'auto', packages: [] };
 
 // ======================= DEVICE LIST (module: /devicelist.js) =======================
 const devHelpers = { $, el, clear, msg, table, busy, api, toast };
-const devicesTab = initDeviceList(devHelpers);
+const devicesTab = initDeviceList(devHelpers, { woFallback: () => $('#orderNumber').value });
 
 // Device list attached to the order on New shipment.
 const shipDevices = mountDeviceList($('#shipDevicesMount'), devHelpers, {
@@ -245,7 +245,7 @@ function showTab(name) {
   if (name === 'drafts') loadDrafts();
   if (name === 'customers') loadCustomers();
   if (name === 'history') loadHistory();
-  if (name === 'devices') setTimeout(() => devicesTab.focus(), 0);
+  if (name === 'devices') { devicesTab.refresh(); setTimeout(() => devicesTab.focus(), 0); }
   if (name === 'settings') renderSettings();
   window.scrollTo(0, 0);
 }
@@ -327,8 +327,11 @@ $('#extractBtn').addEventListener('click', (e) => busy(e.target, async () => {
   form.append('text', $('#orderText').value);
   for (const f of ship.files) form.append('files', f.blob, f.name);
   const r = await api('POST', '/api/extract', undefined, { form });
-  fillRecipient(r.recipient, r.missing_fields, r.unverified_fields);
-  $('#orderNumber').value = r.order_number || '';
+  // Email is not filled in from orders (type it in if the customer should get carrier emails).
+  const noEmail = (l) => (l || []).filter((f) => f !== 'email');
+  fillRecipient({ ...r.recipient, email: '' }, noEmail(r.missing_fields), noEmail(r.unverified_fields));
+  // Keep an Order # already typed (e.g. in the Device list panel) if the order doesn't show one.
+  $('#orderNumber').value = r.order_number || $('#orderNumber').value;
   shipDevices.refresh();
   ship.items = r.items.length ? r.items.map((i) => ({ device: i.device || '', quantity: i.quantity || '', product_text: i.product_text })) : [{ device: '', quantity: '' }];
   renderItems();
@@ -1523,7 +1526,8 @@ function customerPicker(root, onPick) {
   input.addEventListener('blur', () => setTimeout(hide, 150));
   input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { hide(); input.value = ''; } });
 }
-const pickToAddress = (c) => Object.fromEntries(ADDRESS_FIELDS.map((f) => [f, c[f] || '']));
+// Saved customers fill in everything but the email.
+const pickToAddress = (c) => Object.fromEntries(ADDRESS_FIELDS.map((f) => [f, f === 'email' ? '' : c[f] || '']));
 
 customerPicker($('#recipientPicker'), (c) => {
   fillRecipient(pickToAddress(c));
