@@ -756,7 +756,18 @@ $('#saveQuoteBtn').addEventListener('click', () => {
 /** History: download the order's device list, or attach one after the label was bought. */
 function deviceListButtons(s, reload) {
   const n = s.device_list?.rows?.length || 0;
-  if (n) return el('a', { class: 'button', href: `/api/shipments/${s.id}/devices.xlsx`, download: '', title: `${s.order_number || s.device_list.wo || ''} - Devices.xlsx` }, `Devices (${n})`);
+  if (n) {
+    const name = `${s.order_number || s.device_list.wo || ''} - Devices.xlsx`;
+    const list = el('div', { class: 'devshow hidden' },
+      el('p', { class: 'small muted' }, `${n} device${n === 1 ? '' : 's'} · ${name}`),
+      table(s.device_list.columns, s.device_list.rows.map((r) => el('tr', {}, r.map((v) => el('td', {}, v))))));
+    const show = el('button', { type: 'button' }, `Show device list (${n})`);
+    show.addEventListener('click', () => {
+      const open = list.classList.toggle('hidden') === false;
+      show.textContent = open ? 'Hide device list' : `Show device list (${n})`;
+    });
+    return [show, el('a', { class: 'button', href: `/api/shipments/${s.id}/devices.xlsx`, download: '', title: name }, 'Download device list'), list];
+  }
   const pick = el('input', { type: 'file', class: 'hidden', accept: '.xlsx,.csv,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' });
   const btn = el('button', { type: 'button', onclick: () => pick.click() }, 'Add device list');
   pick.addEventListener('change', () => busy(btn, async () => {

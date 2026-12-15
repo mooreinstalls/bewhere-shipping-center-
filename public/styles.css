@@ -483,3 +483,7 @@ th { color: #7a8296; letter-spacing: .06em; }
 .seg-btn .count { position: static; margin-left: 2px; }
 .step-head .num .ico { width: 16px; height: 16px; }
 details.devlist summary { cursor: pointer; font-size: 13px; color: var(--ink-2); margin: 6px 0; }
+
+/* History: device list shown under the buttons */
+.devshow { flex: 1 1 100%; margin-top: 4px; order: 99; }
+.devshow .tablewrap { max-height: 320px; overflow: auto; }
