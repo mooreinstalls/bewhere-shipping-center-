@@ -472,3 +472,14 @@ th { color: #7a8296; letter-spacing: .06em; }
 .bulkbar .check { margin: 0; }
 .list-item .pick { display: inline-flex; align-items: center; gap: 10px; margin: 0; cursor: pointer; font-weight: inherit; }
 .list-item .pick input, .bulkbar input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: #7c3aed; }
+
+/* New shipment: Device list button next to Outbound / Return */
+.kind-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.kind-row .seg { margin-bottom: 0; }
+.seg-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 16px; border-radius: 12px; border: 1px solid #d9dce8; background: #fff; color: var(--ink-2); font-weight: 600; box-shadow: none; }
+.seg-btn .ico { width: 18px; height: 18px; }
+.seg-btn:hover { border-color: #b9a7f5; color: var(--ink); }
+.seg-btn.active { background: #7c3aed; border-color: #7c3aed; color: #fff; }
+.seg-btn .count { position: static; margin-left: 2px; }
+.step-head .num .ico { width: 16px; height: 16px; }
+details.devlist summary { cursor: pointer; font-size: 13px; color: var(--ink-2); margin: 6px 0; }

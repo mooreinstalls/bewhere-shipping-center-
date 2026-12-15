@@ -5,6 +5,7 @@ import express from 'express';
 import multer from 'multer';
 import { isSheet, isOldXls, readSheetTabs } from './sheet.js';
 import { makeXlsx } from './xlsxwrite.js';
+import { getShipment, updateShipment } from './db.js';
 
 export const deviceListRouter = express.Router();
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
@@ -48,18 +49,61 @@ export function buildDeviceList(file) {
   throw bad('Could not find the "ID" and "Serial Number" columns. Use the device export from the BeWhere portal.');
 }
 const cleanWo = (v) => String(v || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+const ALLOWED = DEVICE_COLS.map((c) => c.name);
 
-deviceListRouter.post('/device-list', sheetUpload.single('file'), wrap((req, res) => {
-  const list = buildDeviceList(req.file);
-  const wo = cleanWo(req.body?.wo);
-  if (req.query.format !== 'xlsx') return res.json({ ...list, wo });
-  if (!wo) throw bad('Enter the work order number first.');
+/** A device list sent by the browser (or saved in a draft), checked and trimmed. null if empty. */
+export function cleanDeviceList(v) {
+  if (!v || typeof v !== 'object' || !Array.isArray(v.columns) || !Array.isArray(v.rows)) return null;
+  const columns = v.columns.map(String).filter((c) => ALLOWED.includes(c)).slice(0, ALLOWED.length);
+  if (!columns.includes('ID') || columns.length !== v.columns.length) return null;
+  const rows = v.rows.slice(0, 2000).filter(Array.isArray)
+    .map((r) => columns.map((_, i) => String(r[i] ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 64)))
+    .filter((r) => r.some(Boolean));
+  if (!rows.length) return null;
+  return { wo: cleanWo(v.wo), columns, rows, file_name: String(v.file_name || '').slice(0, 120) };
+}
+
+function sendXlsx(res, list, wo) {
   const buf = makeXlsx([list.columns, ...list.rows], {
-    sheetName: 'ag-grid', widths: list.columns.map((c) => (c === 'Serial Number' ? 24 : c === 'SIM' ? 24 : c === 'ID' ? 20 : 26)),
+    sheetName: 'ag-grid', widths: list.columns.map((c) => (c === 'Serial Number' || c === 'SIM' ? 24 : c === 'ID' ? 20 : 26)),
   });
   const name = `${wo} - Devices.xlsx`;
   res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.set('Content-Disposition', `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`);
   res.set('Cache-Control', 'no-store');
   res.send(buf);
+}
+
+// Preview an upload (JSON), or download it straight away (?format=xlsx).
+deviceListRouter.post('/device-list', sheetUpload.single('file'), wrap((req, res) => {
+  const list = buildDeviceList(req.file);
+  const wo = cleanWo(req.body?.wo);
+  if (req.query.format !== 'xlsx') return res.json({ ...list, wo, file_name: req.file.originalname });
+  if (!wo) throw bad('Enter the work order number first.');
+  sendXlsx(res, list, wo);
+}));
+
+// Download a list the browser already has (e.g. restored from a draft).
+deviceListRouter.post('/device-list/xlsx', wrap((req, res) => {
+  const list = cleanDeviceList(req.body?.device_list);
+  if (!list) throw bad('No devices to download.');
+  if (!list.wo) throw bad('Enter the work order number first.');
+  sendXlsx(res, list, list.wo);
+}));
+
+// The device list attached to a shipment.
+deviceListRouter.get('/shipments/:id/devices.xlsx', wrap((req, res) => {
+  const s = getShipment(Number(req.params.id));
+  const list = s?.device_list;
+  if (!list?.rows?.length) throw Object.assign(new Error('This shipment has no device list.'), { status: 404 });
+  sendXlsx(res, list, list.wo || s.order_number || `Shipment ${s.id}`);
+}));
+
+// Attach, replace or remove (device_list: null) the list on a shipment, also after the label is bought.
+deviceListRouter.put('/shipments/:id/device-list', wrap((req, res) => {
+  const s = getShipment(Number(req.params.id));
+  if (!s) throw Object.assign(new Error('Not found'), { status: 404 });
+  const list = req.body?.device_list == null ? null : cleanDeviceList(req.body.device_list);
+  if (req.body?.device_list != null && !list) throw bad('That device list is empty or not valid.');
+  res.json(updateShipment(s.id, { device_list: list }));
 }));

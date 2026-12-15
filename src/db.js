@@ -94,6 +94,8 @@ CREATE INDEX IF NOT EXISTS idx_ship_tracking ON shipments(tracking_number);
 for (const sql of [
   'ALTER TABLE shipments ADD COLUMN tracking_eta INTEGER',
   'ALTER TABLE shipments ADD COLUMN delivered_at INTEGER',
+  // Device list (portal export → ID / Serial / SIM) attached to the order.
+  'ALTER TABLE shipments ADD COLUMN device_list TEXT',
   // Staff PIN sign-in: PIN = last 4 digits of the cell phone.
   'ALTER TABLE users ADD COLUMN phone TEXT',
   'ALTER TABLE users ADD COLUMN pin_hash TEXT',
@@ -154,7 +156,7 @@ export function catalog() {
 }
 
 // ---------- shipments ----------
-const JSON_COLS = ['recipient', 'sender', 'return_address', 'parcels', 'items', 'rates', 'selected_rate', 'verification'];
+const JSON_COLS = ['recipient', 'sender', 'return_address', 'parcels', 'items', 'rates', 'selected_rate', 'verification', 'device_list'];
 
 export function rowToShipment(row) {
   if (!row) return null;

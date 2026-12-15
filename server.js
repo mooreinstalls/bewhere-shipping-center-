@@ -17,7 +17,7 @@ import { suggestPackages, MODES } from './src/packing.js';
 import { parseLabeled, extractWithAI, finalize, aiAvailable, REQUIRED_ADDRESS_FIELDS } from './src/extract.js';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { isSheet, isOldXls, sheetToText } from './src/sheet.js';
-import { deviceListRouter } from './src/devicelist.js';
+import { deviceListRouter, cleanDeviceList } from './src/devicelist.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -488,6 +488,7 @@ app.post('/api/rates', wrap(async (req, res) => {
     sender: from, return_address: returnTo,
     parcels: cleanParcels(b.parcels),
     items: cleanItems(b.items),
+    device_list: cleanDeviceList(b.device_list),
     test_mode: shippo.isTestMode() ? 1 : 0,
     created_by: req.user.username,
   });
@@ -599,6 +600,7 @@ app.post('/api/returns', wrap(async (req, res) => {
     recipient: cleanAddress(req.body?.recipient, { label: 'Customer' }),
     sender: physical, return_address: physical,
     parcels: cleanParcels(req.body?.parcels), items: cleanItems(req.body?.items),
+    device_list: cleanDeviceList(req.body?.device_list),
     test_mode: shippo.isTestMode() ? 1 : 0,
     created_by: req.user.username,
   });
@@ -807,6 +809,7 @@ function cleanDraft(b) {
     mode: String(d.mode || 'auto'),
     shipment_id: Number.isInteger(d.shipment_id) ? d.shipment_id : null,
     ship_from: d.ship_from && typeof d.ship_from === 'object' && !Array.isArray(d.ship_from) ? d.ship_from : null,
+    device_list: cleanDeviceList(d.device_list),
   };
 }
 app.get('/api/drafts', wrap((_req, res) => {

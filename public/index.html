@@ -119,9 +119,16 @@
         <section id="tab-ship" class="tab hidden">
           <div class="ship-layout">
             <div class="ship-steps">
-              <div class="seg" id="kindSeg">
-                <button data-kind="outbound" class="active">Outbound shipment</button>
-                <button data-kind="return">Return label</button>
+              <div class="kind-row">
+                <div class="seg" id="kindSeg">
+                  <button data-kind="outbound" class="active">Outbound shipment</button>
+                  <button data-kind="return">Return label</button>
+                </div>
+                <button id="shipDevicesBtn" class="seg-btn" type="button"><svg class="ico"><use href="#i-chip"/></svg><span>Device list</span><em id="shipDevicesCount" class="count hidden"></em></button>
+              </div>
+              <div class="card step hidden" id="shipDevicesCard">
+                <div class="step-head"><span class="num"><svg class="ico"><use href="#i-chip"/></svg></span><div><h2>Device list</h2><p>Saved with this order. Download it any time, here or from History.</p></div></div>
+                <div id="shipDevicesMount"></div>
               </div>
 
               <div class="card step" id="step1">
@@ -270,20 +277,7 @@
 
         <!-- ============ QUOTES ============ -->
         <section id="tab-devices" class="tab hidden">
-          <p class="muted">Make the device list for assigning devices to a customer account. Export the devices from the BeWhere portal, add the export here, and download a file with only ID, Serial Number and SIM (plus External Serial Number when the devices have one).</p>
-          <div class="card">
-            <div class="grid">
-              <label>Work order #<input id="devWo" autocomplete="off" placeholder="e.g. 131"></label>
-            </div>
-            <label class="dropzone" id="devDrop">
-              <input id="devFile" type="file" accept=".xlsx,.csv,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
-              <svg class="ico"><use href="#i-upload"/></svg>
-              <span><b>Add the portal export</b> (.xlsx or .csv)<br><small class="muted">or drag it here</small></span>
-            </label>
-            <div id="devMsgs"></div>
-            <div id="devPreview"></div>
-            <div class="row wrap"><button id="devDownload" class="btn primary" disabled>Download device list</button><button id="devClear" class="btn hidden">Start over</button></div>
-          </div>
+          <div class="card" id="devicesMount"></div>
         </section>
 
         <section id="tab-drafts" class="tab hidden">

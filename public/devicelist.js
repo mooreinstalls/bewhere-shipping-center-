@@ -1,47 +1,103 @@
-// Device list tab: portal device export → "WO# - Devices.xlsx" with only the
-// columns needed to assign devices to a customer account.
-export function initDeviceList({ $, el, clear, msg, table, busy, api, toast }) {
-  const dev = { file: null, list: null };
-  const devName = () => `${$('#devWo').value.trim().replace(/[\\/:*?"<>|]/g, '')} - Devices.xlsx`;
-  function renderDevList() {
-    const box = clear($('#devPreview'));
-    const msgs = clear($('#devMsgs'));
-    const wo = $('#devWo').value.trim();
-    $('#devClear').classList.toggle('hidden', !dev.file);
-    $('#devDownload').disabled = !(dev.list && dev.list.rows.length && wo);
-    $('#devDownload').textContent = wo ? `Download “${devName()}”` : 'Download device list';
-    if (!dev.list) return;
-    for (const w of dev.list.warnings) msgs.append(msg('warn', w));
-    if (!wo) msgs.append(msg('info', 'Enter the work order # to download.'));
-    box.append(el('p', { class: 'small muted' }, `${dev.list.rows.length} device(s) from ${dev.file.name}`),
-      table(dev.list.columns, dev.list.rows.map((r) => el('tr', {}, r.map((v) => el('td', {}, v))))));
+// Device list: the BeWhere portal's device export → "WO# - Devices.xlsx" with
+// only the columns needed to assign devices to a customer account
+// (ID, Serial Number, SIM, and External Serial Number when filled in).
+//
+// mountDeviceList() builds the panel inside `root`. It is used on its own tab
+// and on the New shipment page, where the list is saved with the order.
+
+const cleanWo = (v) => String(v || '').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim();
+
+export function mountDeviceList(root, h, opts = {}) {
+  const { $, el, clear, msg, table, busy, api, toast } = h;
+  const woFallback = opts.woFallback || (() => '');
+  const onChange = opts.onChange || (() => {});
+  let list = opts.initial || null;
+
+  const wo = el('input', { autocomplete: 'off', placeholder: 'e.g. 131' });
+  const file = el('input', { type: 'file', accept: '.xlsx,.csv,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' });
+  const drop = el('label', { class: 'dropzone' }, file,
+    el('svg', { class: 'ico' }), // icon filled below (createElement can't build SVG <use>)
+    el('span', {}, el('b', {}, 'Add the portal device export'), ' (.xlsx or .csv)', el('br'), el('small', { class: 'muted' }, 'or drag it here')));
+  drop.querySelector('svg').outerHTML = '<svg class="ico"><use href="#i-upload"/></svg>';
+  const msgs = el('div');
+  const preview = el('div');
+  const dl = el('button', { class: 'btn primary', type: 'button' }, 'Download device list');
+  const remove = el('button', { class: 'btn', type: 'button' }, opts.removeLabel || 'Start over');
+  const woLabel = el('label', {}, 'Work order #', wo);
+
+  root.replaceChildren(
+    opts.intro ? el('p', { class: 'muted small' }, opts.intro) : '',
+    el('div', { class: 'grid' }, woLabel), drop, msgs, preview, el('div', { class: 'row wrap' }, dl, remove));
+
+  const woValue = () => cleanWo(wo.value) || cleanWo(woFallback());
+  const fileName = () => `${woValue()} - Devices.xlsx`;
+
+  function render() {
+    clear(msgs); clear(preview);
+    wo.placeholder = cleanWo(woFallback()) || 'e.g. 131';
+    if (list && wo.value !== (list.wo || '') && document.activeElement !== wo) wo.value = list.wo || '';
+    drop.classList.toggle('hidden', !!list);
+    remove.classList.toggle('hidden', !list);
+    dl.classList.toggle('hidden', !list);
+    dl.disabled = !(list && woValue());
+    dl.textContent = woValue() ? `Download “${fileName()}”` : 'Download device list';
+    if (!list) return;
+    for (const w of list.warnings || []) msgs.append(msg('warn', w));
+    if (!woValue()) msgs.append(msg('info', 'Enter the work order # to download.'));
+    const tbl = table(list.columns, list.rows.map((r) => el('tr', {}, r.map((v) => el('td', {}, v)))));
+    const summary = `${list.rows.length} device${list.rows.length === 1 ? '' : 's'}${list.file_name ? ` from ${list.file_name}` : ''}`;
+    preview.append(opts.compact
+      ? el('details', { class: 'devlist' }, el('summary', {}, summary, ' · show list'), tbl)
+      : el('div', {}, el('p', { class: 'small muted' }, summary), tbl));
   }
-  async function loadDevFile(f) {
+  function changed() { render(); onChange(list); }
+
+  async function load(f) {
     if (!f) return;
-    dev.file = f; dev.list = null;
     const form = new FormData();
     form.append('file', f, f.name);
-    try { dev.list = await api('POST', '/api/device-list', undefined, { form }); }
-    catch (e) { dev.file = null; renderDevList(); $('#devMsgs').append(msg('bad', e.message)); return; }
-    renderDevList();
+    try {
+      const r = await api('POST', '/api/device-list', undefined, { form });
+      list = { wo: cleanWo(wo.value), columns: r.columns, rows: r.rows, warnings: r.warnings, file_name: r.file_name || f.name };
+      changed();
+    } catch (e) { render(); msgs.append(msg('bad', e.message)); }
   }
-  $('#devFile').addEventListener('change', (e) => { loadDevFile(e.target.files[0]); e.target.value = ''; });
-  const devDz = $('#devDrop');
-  ['dragenter', 'dragover'].forEach((ev) => devDz.addEventListener(ev, (e) => { e.preventDefault(); devDz.classList.add('over'); }));
-  ['dragleave', 'drop'].forEach((ev) => devDz.addEventListener(ev, () => devDz.classList.remove('over')));
-  devDz.addEventListener('drop', (e) => { e.preventDefault(); loadDevFile(e.dataTransfer.files[0]); });
-  $('#devWo').addEventListener('input', renderDevList);
-  $('#devClear').addEventListener('click', () => { dev.file = null; dev.list = null; renderDevList(); });
-  $('#devDownload').addEventListener('click', (e) => busy(e.target, async () => {
-    const form = new FormData();
-    form.append('file', dev.file, dev.file.name);
-    form.append('wo', $('#devWo').value.trim());
-    const res = await fetch('/api/device-list?format=xlsx', { method: 'POST', body: form, credentials: 'same-origin' });
+
+  file.addEventListener('change', () => { load(file.files[0]); file.value = ''; });
+  ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('over')));
+  drop.addEventListener('drop', (e) => { e.preventDefault(); load(e.dataTransfer.files[0]); });
+  wo.addEventListener('input', () => { if (list) { list.wo = cleanWo(wo.value); changed(); } else render(); });
+  remove.addEventListener('click', () => {
+    if (opts.confirmRemove && !confirm(opts.confirmRemove)) return;
+    list = null; wo.value = ''; changed();
+  });
+  dl.addEventListener('click', (e) => busy(e.target, async () => {
+    const res = await fetch('/api/device-list/xlsx', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device_list: { ...list, wo: woValue() } }),
+    });
     if (!res.ok) { let m = `Download failed (${res.status})`; try { m = (await res.json()).error || m; } catch { /* not json */ } throw new Error(m); }
     const url = URL.createObjectURL(await res.blob());
-    const a = el('a', { href: url, download: devName() });
+    const a = el('a', { href: url, download: fileName() });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
-    toast(`Downloaded ${devName()}`);
+    toast(`Downloaded ${fileName()}`);
   }));
+
+  render();
+  return {
+    get: () => (list ? { ...list, wo: woValue() } : null),
+    set: (l) => { list = l && l.rows?.length ? { ...l } : null; wo.value = list?.wo || ''; render(); },
+    refresh: render,
+    focus: () => wo.focus(),
+  };
+}
+
+/** The Device list tab. */
+export function initDeviceList(h) {
+  const panel = mountDeviceList(h.$('#devicesMount'), h, {
+    intro: 'Make the device list for assigning devices to a customer account. Export the devices from the BeWhere portal, add the export here, and download a file with only ID, Serial Number and SIM (plus External Serial Number when the devices have one). To keep it with an order, use the Device list button on New shipment.',
+  });
+  return panel;
 }

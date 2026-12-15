@@ -1,5 +1,5 @@
 import { arrivalDate, fmtDay } from '/dates.js';
-import { initDeviceList } from '/devicelist.js';
+import { initDeviceList, mountDeviceList } from '/devicelist.js';
 // BeWhere Shipping Center — front end. Talks only to our own server (/api);
 // no API keys ever reach the browser.
 
@@ -65,6 +65,38 @@ const ADDRESS_FIELDS = ['name', 'company', 'street1', 'street2', 'city', 'state'
 let cfg = null;
 const ship = { shipFrom: { mode: 'default', address: {}, return_to_other: false }, kind: 'outbound', files: [], items: [], packages: [], mode: 'auto', shipment: null, selectedRate: null, draftId: null, finished: false };
 const calc = { qty: {}, mode: 'auto', packages: [] };
+
+// ======================= DEVICE LIST (module: /devicelist.js) =======================
+const devHelpers = { $, el, clear, msg, table, busy, api, toast };
+const devicesTab = initDeviceList(devHelpers);
+
+// Device list attached to the order on New shipment.
+const shipDevices = mountDeviceList($('#shipDevicesMount'), devHelpers, {
+  compact: true,
+  removeLabel: 'Remove from order',
+  confirmRemove: 'Remove the device list from this order?',
+  woFallback: () => $('#orderNumber').value,
+  onChange: (l) => { ship.deviceList = l; renderShipDevicesBtn(); scheduleDraftSave(); },
+});
+function renderShipDevicesBtn() {
+  const n = ship.deviceList?.rows?.length || 0;
+  const c = $('#shipDevicesCount');
+  c.textContent = n; c.classList.toggle('hidden', !n);
+  $('#shipDevicesBtn').classList.toggle('active', !$('#shipDevicesCard').classList.contains('hidden'));
+}
+function setShipDevices(l) {
+  ship.deviceList = l && l.rows?.length ? l : null;
+  shipDevices.set(ship.deviceList);
+  $('#shipDevicesCard').classList.toggle('hidden', !ship.deviceList);
+  renderShipDevicesBtn();
+}
+$('#shipDevicesBtn').addEventListener('click', () => {
+  const card = $('#shipDevicesCard');
+  card.classList.toggle('hidden');
+  renderShipDevicesBtn();
+  if (!card.classList.contains('hidden')) { card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); shipDevices.focus(); }
+});
+$('#orderNumber').addEventListener('input', () => shipDevices.refresh());
 
 // ======================= login =======================
 function showLogin() {
@@ -210,7 +242,7 @@ function showTab(name) {
   if (name === 'drafts') loadDrafts();
   if (name === 'customers') loadCustomers();
   if (name === 'history') loadHistory();
-  if (name === 'devices') setTimeout(() => $('#devWo').focus(), 0);
+  if (name === 'devices') setTimeout(() => devicesTab.focus(), 0);
   if (name === 'settings') renderSettings();
   window.scrollTo(0, 0);
 }
@@ -334,6 +366,7 @@ function resetShip() {
   $('#orderNumber').value = '';
   ship.items = [{ device: '', quantity: '' }];
   ship.packages = [];
+  setShipDevices(null);
   renderItems();
   renderShipPackages();
   clear($('#extractMsgs')); clear($('#validateMsgs')); clear($('#packMsgs'));
@@ -560,6 +593,7 @@ $('#rateBtn').addEventListener('click', (e) => busy(e.target, async () => {
     items: ship.items.filter((i) => i.device),
     order_number: $('#orderNumber').value.trim(),
     ship_from: readShipFrom(),
+    device_list: shipDevices.get(),
   };
   const s = await api('POST', ship.kind === 'return' ? '/api/returns' : '/api/rates', body);
   showShipmentRates(s);
@@ -692,6 +726,8 @@ $('#buyBtn').addEventListener('click', (e) => busy(e.target, async () => {
   const rate = ship.shipment.rates.find((r) => r.object_id === ship.selectedRate);
   const live = !cfg.test_mode;
   if (!confirm(`${live ? 'BUY LIVE POSTAGE' : 'Buy TEST label'}: ${rate.carrier} ${rate.service} for ${money(rate.amount, rate.currency)}?`)) return;
+  // Keep the order's device list as it is now (it may have been added after Compare rates).
+  await api('PUT', `/api/shipments/${ship.shipment.id}/device-list`, { device_list: shipDevices.get() });
   let s;
   try {
     s = await api('POST', `/api/shipments/${ship.shipment.id}/buy`, { rate_id: ship.selectedRate, verification });
@@ -713,6 +749,27 @@ $('#saveQuoteBtn').addEventListener('click', () => {
   resetShip();
 });
 
+/** History: download the order's device list, or attach one after the label was bought. */
+function deviceListButtons(s, reload) {
+  const n = s.device_list?.rows?.length || 0;
+  if (n) return el('a', { class: 'button', href: `/api/shipments/${s.id}/devices.xlsx`, download: '', title: `${s.device_list.wo || s.order_number || ''} - Devices.xlsx` }, `Devices (${n})`);
+  const pick = el('input', { type: 'file', class: 'hidden', accept: '.xlsx,.csv,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' });
+  const btn = el('button', { type: 'button', onclick: () => pick.click() }, 'Add device list');
+  pick.addEventListener('change', () => busy(btn, async () => {
+    const f = pick.files[0]; pick.value = '';
+    if (!f) return;
+    const form = new FormData();
+    form.append('file', f, f.name);
+    const r = await api('POST', '/api/device-list', undefined, { form });
+    const wo = (prompt(`${r.rows.length} device(s) found. Work order # for this order:`, s.order_number || '') || '').trim();
+    if (!wo) { toast('Not attached: a work order # is needed.'); return; }
+    await api('PUT', `/api/shipments/${s.id}/device-list`, { device_list: { wo, columns: r.columns, rows: r.rows, file_name: f.name } });
+    toast(`Device list attached (${r.rows.length})`);
+    reload();
+  }));
+  return [btn, pick];
+}
+
 function labelLinks(s) {
   const n = s.selected_rate?.label_urls?.length || (s.label_url ? 1 : 0);
   if (!n) return [];
@@ -732,6 +789,7 @@ function showLabel(s) {
     msg('ok', `${s.test_mode ? 'TEST label' : 'Label'} purchased: ${s.carrier} ${s.service} — ${money(s.amount, s.currency)}`),
     el('p', {}, 'Tracking: ', s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number),
     el('div', { class: 'row wrap' }, labelLinks(s),
+      s.device_list?.rows?.length ? deviceListButtons(s, () => {}) : null,
       el('button', { onclick: () => reship(s) }, 'Reship'),
       s.kind === 'outbound' ? el('button', { onclick: () => startReturnFor(s) }, 'Create return label') : null,
       el('button', { class: 'link', onclick: () => resetShip() }, 'New shipment')),
@@ -845,6 +903,7 @@ async function openQuote(s) {
   fillRecipient(s.recipient);
   $('#orderNumber').value = s.order_number || '';
   ship.items = s.items?.length ? s.items.map((i) => ({ device: i.device || '', quantity: i.quantity || '' })) : [{ device: '', quantity: '' }];
+  setShipDevices(s.device_list);
   ship.packages = s.parcels.map((p) => ({ ...p, weight_estimated: true, source: 'saved', notes: ['From saved quote — re-weigh before buying'], options: [] }));
   renderItems(); renderShipPackages();
   $('#labelCard').classList.add('hidden');
@@ -895,6 +954,7 @@ async function loadHistory() {
       trackOut,
       s.status === 'purchased' ? el('div', { class: 'row wrap' },
         labelLinks(s),
+        deviceListButtons(s, loadHistory),
         el('button', { onclick: (e) => busy(e.target, async () => {
           const r = await api('POST', `/api/shipments/${s.id}/track`);
           trackSpan.textContent = trackLine(r.tracking.status, Date.now());
@@ -929,6 +989,7 @@ async function reship(s) {
   fillRecipient(s.recipient);
   $('#orderNumber').value = s.order_number || '';
   ship.items = s.items?.length ? s.items.map((i) => ({ device: i.device || '', quantity: i.quantity || '' })) : [{ device: '', quantity: '' }];
+  setShipDevices(s.device_list);
   ship.packages = (s.parcels || []).map((p) => ({
     length: p.length, width: p.width, height: p.height, weight: p.weight, contents: p.contents || [],
     weight_estimated: true, source: 'reship', notes: [`Same as the shipment of ${fmtDate(s.created_at)} — re-weigh before buying`], options: [],
@@ -1244,10 +1305,11 @@ function draftSnapshot() {
     packages: ship.packages,
     mode: ship.mode,
     ship_from: readShipFrom(),
+    device_list: shipDevices.get(),
   };
 }
 function draftHasContent(d) {
-  return !!(d.order_text.trim() || d.order_number || Object.values(d.recipient).some(Boolean)
+  return !!(d.device_list || d.order_text.trim() || d.order_number || Object.values(d.recipient).some(Boolean)
     || d.items.some((i) => i.device || i.quantity) || d.packages.length);
 }
 function setDraftStatus(text) {
@@ -1385,6 +1447,7 @@ async function openDraft(id) {
   ship.items = x.items?.length ? x.items : [{ device: '', quantity: '' }];
   ship.packages = x.packages || [];
   setShipFrom(x.ship_from);
+  setShipDevices(x.device_list);
   renderRecipientTitle(); renderFromSummary();
   renderItems(); renderShipPackages();
   loadingDraft = false;
@@ -1529,5 +1592,4 @@ async function shipToCustomer(c, kind) {
   toast(`${custLabel(c)} filled in. Add devices next.`);
 }
 
-// ======================= DEVICE LIST (own module: /devicelist.js) =======================
-initDeviceList({ $, el, clear, msg, table, busy, api, toast });
+
