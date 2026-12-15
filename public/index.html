@@ -26,6 +26,7 @@
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 3.9V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 21 10h.1a2 2 0 1 1 0 4H21a1.7 1.7 0 0 0-1.6 1z"/></symbol>
     <symbol id="i-return" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5 M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M21 21l-4.3-4.3"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><path d="M7 7h10v10H7z M10 10h4v4h-4z M9 3v4 M15 3v4 M9 17v4 M15 17v4 M3 9h4 M3 15h4 M17 9h4 M17 15h4"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4 M7 9l5-5 5 5 M4 16v4h16v-4"/></symbol>
   </svg>
 
@@ -70,6 +71,7 @@
         <button data-tab="drafts"><svg class="ico"><use href="#i-draft"/></svg><span>Drafts</span><em id="draftCount" class="count hidden"></em></button>
         <button data-tab="quotes"><svg class="ico"><use href="#i-quote"/></svg><span>Quotes</span><em id="quoteCount" class="count hidden"></em></button>
         <button data-tab="customers"><svg class="ico"><use href="#i-users"/></svg><span>Customers</span></button>
+        <button data-tab="devices" class="desk-only"><svg class="ico"><use href="#i-chip"/></svg><span>Device list</span></button>
         <button data-tab="history"><svg class="ico"><use href="#i-history"/></svg><span>History</span></button>
         <button data-tab="settings"><svg class="ico"><use href="#i-settings"/></svg><span>Settings</span></button>
       </nav>
@@ -267,6 +269,23 @@
         </section>
 
         <!-- ============ QUOTES ============ -->
+        <section id="tab-devices" class="tab hidden">
+          <p class="muted">Make the device list for assigning devices to a customer account. Export the devices from the BeWhere portal, add the export here, and download a file with only ID, Serial Number and SIM (plus External Serial Number when the devices have one).</p>
+          <div class="card">
+            <div class="grid">
+              <label>Work order #<input id="devWo" autocomplete="off" placeholder="e.g. 131"></label>
+            </div>
+            <label class="dropzone" id="devDrop">
+              <input id="devFile" type="file" accept=".xlsx,.csv,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
+              <svg class="ico"><use href="#i-upload"/></svg>
+              <span><b>Add the portal export</b> (.xlsx or .csv)<br><small class="muted">or drag it here</small></span>
+            </label>
+            <div id="devMsgs"></div>
+            <div id="devPreview"></div>
+            <div class="row wrap"><button id="devDownload" class="btn primary" disabled>Download device list</button><button id="devClear" class="btn hidden">Start over</button></div>
+          </div>
+        </section>
+
         <section id="tab-drafts" class="tab hidden">
           <p class="muted">Unfinished shipments and return labels are saved here automatically as you type, when you sign out and when you close the page. A draft is removed when its label is bought, it is kept as a quote, or you clear it.</p>
           <div class="card">

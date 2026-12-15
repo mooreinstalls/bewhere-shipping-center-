@@ -88,3 +88,13 @@ test('"Company - Attn: Person" splits into company and contact', () => {
   assert.equal(r.recipient.name, 'Sam Example');
   assert.deepEqual(r.items.map((i) => [i.device, i.quantity]), [['BeSol+', 5]]);
 });
+
+test('written xlsx keeps long numbers as text and reads back the same', async () => {
+  const { makeXlsx } = await import('../src/xlsxwrite.js');
+  const { readSheetTabs } = await import('../src/sheet.js');
+  const rows = [['ID', 'Serial Number', 'SIM'], ['015910003851923', 'BSPFC41261429388518', '89011003300225429572'], ['A&B <x>', '', '0']];
+  const buf = makeXlsx(rows, { sheetName: 'ag-grid' });
+  const tabs = readSheetTabs({ originalname: 'out.xlsx', mimetype: '', buffer: buf });
+  assert.equal(tabs[0].name, 'ag-grid');
+  assert.deepEqual(tabs[0].rows.map((r) => [...r, '', '', ''].slice(0, 3)), rows);
+});

@@ -463,3 +463,6 @@ th { color: #7a8296; letter-spacing: .06em; }
 .acct-row { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 12px; align-items: start; padding: 8px 0; border-bottom: 1px solid #e5e7eb; }
 .acct-row .acct-name-label { margin: 0; }
 @media (max-width: 760px) { .acct-row { grid-template-columns: 1fr; } }
+
+/* Device list is a desk task (portal export); keep the phone bar short. */
+@media (max-width: 760px) { .nav .desk-only { display: none; } }

@@ -127,7 +127,7 @@ function readKnownForm(tabs) {
   return readAfmOrderSheet(tabs);
 }
 
-function xlsxToText(buffer) {
+function xlsxTabs(buffer) {
   let total = 0;
   const files = unzipSync(new Uint8Array(buffer), {
     filter: (f) => {
@@ -159,6 +159,11 @@ function xlsxToText(buffer) {
   const visible = sheets.filter((sh) => !sh.hidden);
   const tabs = (visible.length ? visible : sheets).map((sh) => ({ name: sh.name, rows: sheetRows(read(sh.file), shared) }));
 
+  return tabs;
+}
+
+function xlsxToText(buffer) {
+  const tabs = xlsxTabs(buffer);
   const known = readKnownForm(tabs);
   if (known) return known;
 
@@ -170,8 +175,8 @@ function xlsxToText(buffer) {
   return out.join('\n\n');
 }
 
-function csvToText(buffer) {
-  const s = buffer.toString('utf8').replace(/^﻿/, '');
+function csvRows(buffer) {
+  const s = buffer.toString('utf8').replace(/^\uFEFF/, '');
   const rows = [];
   let row = [], cell = '', q = false;
   for (let i = 0; i < s.length; i++) {
@@ -187,7 +192,18 @@ function csvToText(buffer) {
     } else cell += ch;
   }
   if (cell || row.length) { row.push(cell); rows.push(row); }
-  return rowsToText(rows.map((r) => r.map((c) => c.replace(/[\t\r\n]+/g, ' ').trim())).filter((r) => r.some((x) => x)));
+  return rows.map((r) => r.map((c) => c.replace(/[\t\r\n]+/g, ' ').trim()));
+}
+const csvToText = (buffer) => rowsToText(csvRows(buffer).filter((r) => r.some((x) => x)));
+
+/** Spreadsheet upload → its visible tabs as rows of cell text. */
+export function readSheetTabs(f) {
+  const isCsv = /\.csv$/i.test(f.originalname || '') || /csv/.test(f.mimetype || '');
+  try {
+    return isCsv ? [{ name: 'CSV', rows: csvRows(f.buffer) }] : xlsxTabs(f.buffer);
+  } catch (e) {
+    throw new Error(`${f.originalname || 'Spreadsheet'}: could not be read (${e.message}). Try File → Save As → Excel Workbook (.xlsx) or CSV.`);
+  }
 }
 
 const isNum = (v) => /^-?\d+(\.\d+)?$/.test(String(v).trim());

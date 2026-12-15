@@ -17,6 +17,7 @@ import { suggestPackages, MODES } from './src/packing.js';
 import { parseLabeled, extractWithAI, finalize, aiAvailable, REQUIRED_ADDRESS_FIELDS } from './src/extract.js';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { isSheet, isOldXls, sheetToText } from './src/sheet.js';
+import { deviceListRouter } from './src/devicelist.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -442,6 +443,9 @@ app.post('/api/extract', upload.array('files', 12), wrap(async (req, res) => {
     .run(Date.now(), result.order_number, allText.slice(0, 50_000), JSON.stringify({ ai, local }), JSON.stringify(result.recipient), JSON.stringify(result.items));
   res.json(result);
 }));
+
+// ---------- device list (own module: src/devicelist.js) ----------
+app.use('/api', deviceListRouter);
 
 // ---------- packing ----------
 app.post('/api/pack', wrap((req, res) => {

@@ -1,4 +1,5 @@
 import { arrivalDate, fmtDay } from '/dates.js';
+import { initDeviceList } from '/devicelist.js';
 // BeWhere Shipping Center — front end. Talks only to our own server (/api);
 // no API keys ever reach the browser.
 
@@ -188,7 +189,7 @@ function renderMode() {
 }
 
 // ======================= tabs =======================
-const TITLES = { home: 'Home', ship: 'New shipment', pack: 'Packing calculator', drafts: 'Drafts', customers: 'Customers', quotes: 'Saved quotes', history: 'Shipment history', settings: 'Settings' };
+const TITLES = { home: 'Home', ship: 'New shipment', pack: 'Packing calculator', drafts: 'Drafts', devices: 'Device list', customers: 'Customers', quotes: 'Saved quotes', history: 'Shipment history', settings: 'Settings' };
 $$('.nav button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 $$('[data-go]').forEach((b) => b.addEventListener('click', () => {
   const go = b.dataset.go;
@@ -209,6 +210,7 @@ function showTab(name) {
   if (name === 'drafts') loadDrafts();
   if (name === 'customers') loadCustomers();
   if (name === 'history') loadHistory();
+  if (name === 'devices') setTimeout(() => $('#devWo').focus(), 0);
   if (name === 'settings') renderSettings();
   window.scrollTo(0, 0);
 }
@@ -1501,3 +1503,6 @@ async function shipToCustomer(c, kind) {
   showTab('ship');
   toast(`${custLabel(c)} filled in. Add devices next.`);
 }
+
+// ======================= DEVICE LIST (own module: /devicelist.js) =======================
+initDeviceList({ $, el, clear, msg, table, busy, api, toast });

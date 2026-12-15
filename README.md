@@ -59,7 +59,7 @@ Add to iPhone home screen: open the site in Safari → Share → Add to Home Scr
 
 1. In test mode, buy test labels for: an outbound UPS, an outbound FedEx, a multi-package shipment and a return label. Print each one on the thermal printer.
 2. Check on the test labels which address prints as sender and which is used for returns (see the carrier notes below).
-3. Replace `SHIPPO_API_KEY` with the live key and remove `SHIPPO_REQUIRE_TEST` (Render redeploys).
+3. Replace `SHIPPO_API_KEY` with the live key and set `SHIPPO_REQUIRE_TEST` to `false` in render.yaml (Render redeploys; deleting it only in the dashboard gets undone when the blueprint syncs).
 4. Settings → Mode → tick **Allow live postage purchases**.
 
 ---

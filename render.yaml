@@ -20,8 +20,10 @@ services:
         value: production
       - key: DATA_DIR
         value: /var/data
+      # "true" refuses live Shippo keys (test-only). Live since Dec 2026; buying
+      # live labels is still switched on/off in Settings → Live postage.
       - key: SHIPPO_REQUIRE_TEST
-        value: "true"
+        value: "false"
       - key: ADMIN_USERNAME
         sync: false
       - key: ADMIN_PASSWORD_HASH
