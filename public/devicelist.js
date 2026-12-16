@@ -15,7 +15,7 @@ export function mountDeviceList(root, h, opts = {}) {
   const onChange = opts.onChange || (() => {});
   let list = opts.initial || null;
 
-  const wo = el('input', { autocomplete: 'off', placeholder: 'e.g. 131' });
+  const wo = el('input', { autocomplete: 'off' });
   const file = el('input', { type: 'file', accept: '.xlsx,.csv,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' });
   const drop = el('label', { class: 'dropzone' }, file,
     el('svg', { class: 'ico' }), // icon filled below (createElement can't build SVG <use>)

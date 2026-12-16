@@ -46,3 +46,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-15 | 1:23 PM | History: Show device list (table under the buttons) and Download device list, replacing Devices (n) |
 | 2026-12-15 | 2:33 PM | Device list Order # box wider; Device list tab uses the open shipment's Order #; Read order keeps a typed Order #; email no longer auto-filled (orders, saved customers) |
 | 2026-12-15 | 10:09 PM | Device list tab: shipment Order # filled in as real text (not a grey hint); Start over clears it; Enter in the box does nothing |
+| 2026-12-15 | 10:24 PM | Device list: removed the grey "e.g. 131" hint from the Order # box |
