@@ -1271,30 +1271,23 @@ function setQuoteCount(n) {
 async function loadHome() {
   const h = new Date().getHours();
   $('#greeting').textContent = `${h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'}. What are we shipping today?`;
-  let list = [];
-  try { list = await api('GET', '/api/shipments'); } catch { return; }
-  const now = Date.now();
-  const startToday = new Date(); startToday.setHours(0, 0, 0, 0);
-  const startMonth = new Date(); startMonth.setDate(1); startMonth.setHours(0, 0, 0, 0);
-  const bought = list.filter((s) => s.status === 'purchased');
-  const quotes = list.filter((s) => s.status === 'quote');
-  setQuoteCount(quotes.length);
-  const today = bought.filter((s) => s.created_at >= startToday.getTime()).length;
-  const week = bought.filter((s) => now - s.created_at < 7 * 86400_000).length;
-  const spend = bought.filter((s) => s.created_at >= startMonth.getTime() && !s.test_mode).reduce((t, s) => t + Number(s.amount || 0), 0);
+  let h2;
+  try { h2 = await api('GET', '/api/home'); } catch { return; }
+  setQuoteCount(h2.open_quotes);
   const stat = (n, label) => el('div', { class: 'stat' }, el('b', {}, n), el('span', {}, label));
+  const bought = h2.active;
   const late = bought.filter(isDelayed);
   const moving = bought.filter(isInTransit);
   const linkStat = (n, label, cls, filter) => el('button', { class: `stat link-stat ${cls}`, onclick: () => openHistory(filter) }, el('b', {}, n), el('span', {}, label));
   clear($('#stats')).append(
     linkStat(moving.length, 'In transit', 'transit', 'transit'),
     linkStat(late.length, 'Delayed', late.length ? 'alert' : '', 'delayed'),
-    stat(today, 'Labels today'), stat(week, 'Labels last 7 days'), stat(quotes.length, 'Open quotes'), stat(money(spend), 'Postage this month'));
+    stat(h2.labels_today, 'Labels today'), stat(h2.labels_week, 'Labels last 7 days'), stat(h2.open_quotes, 'Open quotes'), stat(money(h2.postage_month), 'Postage this month'));
   const lbox = clear($('#homeDelayed'));
   $('#homeDelayedCard').classList.toggle('hidden', !late.length);
   for (const s of late.slice(0, 5)) {
     lbox.append(el('div', { class: 'list-item' },
-      el('div', { class: 'top' }, whoEls(s, 'Return · '), el('span', { class: 'muted small' }, fmtDate(s.created_at))),
+      el('div', { class: 'top' }, whoEls(s, 'Return · '), el('span', { class: 'muted small' }, fmtDate(s.purchased_at || s.created_at))),
       deliveryBadge(s),
       el('div', { class: 'muted small' }, `${s.carrier || ''} ${s.service || ''} · `, s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number || '')));
   }
@@ -1303,13 +1296,13 @@ async function loadHome() {
   $('#homeDraftsCard').classList.toggle('hidden', !drafts.length);
   for (const d of drafts.slice(0, 3)) dbox.append(draftItem(d, { compact: true }));
   const box = clear($('#recentList'));
-  const recent = list.filter((s) => s.status === 'purchased' || s.status === 'voided').slice(0, 6);
+  const recent = h2.recent;
   if (!recent.length) { box.append(el('div', { class: 'empty' }, 'No shipments yet. Start with “New shipment”.')); return; }
   for (const s of recent) {
     box.append(el('div', { class: 'list-item' },
       el('div', { class: 'top' },
         el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', whoEls(s, 'Return · ')),
-        el('span', { class: 'muted small' }, fmtDate(s.created_at))),
+        el('span', { class: 'muted small' }, fmtDate(s.purchased_at || s.created_at))),
       deliveryBadge(s),
       el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · ${s.carrier || ''} ${s.service || ''}${s.tracking_number ? ' · ' + s.tracking_number : ''}${s.test_mode ? ' · TEST' : ''}`),
       el('div', { class: 'row wrap' }, el('button', { class: 'btn small', onclick: () => reship(s) }, 'Reship'))));

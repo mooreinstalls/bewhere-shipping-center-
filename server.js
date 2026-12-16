@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   db, getSetting, setSetting, catalog, listDevices,
-  insertShipment, updateShipment, getShipment, searchShipments,
+  insertShipment, updateShipment, getShipment, searchShipments, homeStats,
 } from './src/db.js';
 import { arrivalDate } from './public/dates.js';
 import { PDFDocument } from 'pdf-lib';
@@ -577,7 +577,7 @@ app.post('/api/shipments/:id/buy', wrap(async (req, res) => {
   const labelType = getSetting('label_file_type') || 'PDF_4x6';
   const t = await shippo.purchaseRate(rate.object_id, labelType);
   s = updateShipment(s.id, {
-    status: 'purchased',
+    status: 'purchased', purchased_at: Date.now(),
     selected_rate: {
       ...rate, label_urls: t.label_urls, tracking_numbers: t.tracking_numbers,
       expected_delivery: arrivalDate(rate.estimated_days)?.getTime() ?? null,
@@ -682,6 +682,14 @@ app.post('/api/shipments/:id/track', wrap(async (req, res) => {
   if (!s?.tracking_number) throw bad('No tracking number.');
   const { shipment: updated, tracking: t } = await refreshTracking(s);
   res.json({ shipment: updated, tracking: t });
+}));
+
+app.get('/api/home', wrap((_req, res) => {
+  // Day/week/month boundaries in the server's time zone (TZ=America/New_York on Render).
+  const d = new Date(); d.setHours(0, 0, 0, 0);
+  const startToday = d.getTime();
+  const m = new Date(d); m.setDate(1);
+  res.json(homeStats({ startToday, startWeek: Date.now() - 7 * 86400_000, startMonth: m.getTime() }));
 }));
 
 app.get('/api/shipments', wrap((req, res) => {

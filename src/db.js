@@ -101,9 +101,15 @@ for (const sql of [
   'ALTER TABLE users ADD COLUMN pin_hash TEXT',
   'ALTER TABLE users ADD COLUMN pin_failures INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE users ADD COLUMN pin_locked_until INTEGER',
+  // When the label was bought (Home totals count by this, not by when the quote was made).
+  'ALTER TABLE shipments ADD COLUMN purchased_at INTEGER',
 ]) {
   try { db.exec(sql); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
 }
+// Labels bought before purchased_at existed: the purchase time is the moment the
+// box checks were confirmed (verification.at), stored at purchase.
+db.exec(`UPDATE shipments SET purchased_at = COALESCE(json_extract(verification, '$.at'), rated_at, created_at)
+  WHERE purchased_at IS NULL AND status IN ('purchased', 'voided')`);
 
 export function getSetting(key) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -186,6 +192,22 @@ export function updateShipment(id, patch) {
 
 export function getShipment(id) {
   return rowToShipment(db.prepare('SELECT * FROM shipments WHERE id=?').get(id));
+}
+
+/** Home screen totals, counted over every label (not just the latest 100 records). */
+export function homeStats({ startToday, startWeek, startMonth }) {
+  const one = (sql, ...a) => db.prepare(sql).get(...a);
+  return {
+    labels_today: one("SELECT COUNT(*) n FROM shipments WHERE status='purchased' AND purchased_at >= ?", startToday).n,
+    labels_week: one("SELECT COUNT(*) n FROM shipments WHERE status='purchased' AND purchased_at >= ?", startWeek).n,
+    postage_month: one("SELECT COALESCE(SUM(CAST(amount AS REAL)), 0) t FROM shipments WHERE status='purchased' AND test_mode=0 AND purchased_at >= ?", startMonth).t,
+    open_quotes: one("SELECT COUNT(*) n FROM shipments WHERE status='quote'").n,
+    // Labels that may still be moving (for In transit / Delayed): bought in the last 60 days, not delivered.
+    active: db.prepare(`SELECT * FROM shipments WHERE status='purchased' AND purchased_at >= ?
+      AND COALESCE(tracking_status,'') NOT IN ('DELIVERED') ORDER BY purchased_at DESC`).all(Date.now() - 60 * 86400_000).map(rowToShipment),
+    recent: db.prepare(`SELECT * FROM shipments WHERE status IN ('purchased','voided')
+      ORDER BY COALESCE(purchased_at, created_at) DESC LIMIT 6`).all().map(rowToShipment),
+  };
 }
 
 export function searchShipments({ status, q, limit = 100 } = {}) {
