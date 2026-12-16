@@ -32,12 +32,13 @@ export function mountDeviceList(root, h, opts = {}) {
     opts.intro ? el('p', { class: 'muted small' }, opts.intro) : '',
     el('div', { class: 'grid' }, woLabel), opts.linked ? linkedNote : '', drop, msgs, preview, el('div', { class: 'row wrap' }, dl, remove));
 
-  const woValue = () => (opts.linked ? cleanWo(woFallback()) : cleanWo(wo.value) || cleanWo(woFallback()));
+  // Linked (New shipment): the Order # is Ship to's. On its own tab: only what is in the box.
+  const woValue = () => (opts.linked ? cleanWo(woFallback()) : cleanWo(wo.value));
+  let lastPrefill = null;
   const fileName = () => `${woValue()} - Devices.xlsx`;
 
   function render() {
     clear(msgs); clear(preview);
-    wo.placeholder = cleanWo(woFallback()) || 'e.g. 131';
     linkedNote.textContent = 'Same Order # as in Ship to; the file is named after it.';
     if (opts.linked) { if (document.activeElement !== wo) wo.value = woFallback() || ''; }
     else if (list && wo.value !== (list.wo || '') && document.activeElement !== wo) wo.value = list.wo || '';
@@ -72,13 +73,15 @@ export function mountDeviceList(root, h, opts = {}) {
   ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('over')));
   drop.addEventListener('drop', (e) => { e.preventDefault(); load(e.dataTransfer.files[0]); });
+  // Enter in the Order # box does nothing (no form to submit, nothing to clear).
+  wo.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); wo.blur(); } });
   wo.addEventListener('input', () => {
     if (opts.linked && opts.setOrder) opts.setOrder(wo.value);
     if (list) { list.wo = cleanWo(wo.value); changed(); } else render();
   });
   remove.addEventListener('click', () => {
     if (opts.confirmRemove && !confirm(opts.confirmRemove)) return;
-    list = null; if (!opts.linked) wo.value = ''; changed();
+    list = null; if (!opts.linked) { wo.value = ''; lastPrefill = cleanWo(woFallback()); } changed();
   });
   dl.addEventListener('click', (e) => busy(e.target, async () => {
     const res = await fetch('/api/device-list/xlsx', {
@@ -98,6 +101,13 @@ export function mountDeviceList(root, h, opts = {}) {
     get: () => (list ? { ...list, wo: woValue() } : null),
     set: (l) => { list = l && l.rows?.length ? { ...l } : null; if (!opts.linked) wo.value = list?.wo || ''; render(); },
     refresh: render,
+    /** Own tab: put the open shipment's Order # in the box once (real text you can change or clear). */
+    prefill: () => {
+      const v = cleanWo(woFallback());
+      if (!opts.linked && v && v !== lastPrefill && !wo.value.trim() && !list) { wo.value = v; }
+      lastPrefill = v;
+      render();
+    },
     focus: () => wo.focus(),
   };
 }

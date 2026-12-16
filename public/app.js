@@ -245,7 +245,7 @@ function showTab(name) {
   if (name === 'drafts') loadDrafts();
   if (name === 'customers') loadCustomers();
   if (name === 'history') loadHistory();
-  if (name === 'devices') { devicesTab.refresh(); setTimeout(() => devicesTab.focus(), 0); }
+  if (name === 'devices') { devicesTab.prefill(); setTimeout(() => devicesTab.focus(), 0); }
   if (name === 'settings') renderSettings();
   window.scrollTo(0, 0);
 }
