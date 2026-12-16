@@ -225,7 +225,11 @@ function renderMode() {
 
 // ======================= tabs =======================
 const TITLES = { home: 'Home', ship: 'New shipment', pack: 'Packing calculator', drafts: 'Drafts', devices: 'Device list', customers: 'Customers', quotes: 'Saved quotes', history: 'Shipment history', settings: 'Settings' };
-$$('.nav button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+$$('.nav button').forEach((b) => b.addEventListener('click', () => {
+  // After a label is bought, "New shipment" starts a clean page (like the Home tile).
+  if (b.dataset.tab === 'ship' && ship.finished) resetShip();
+  showTab(b.dataset.tab);
+}));
 $$('[data-go]').forEach((b) => b.addEventListener('click', () => {
   const go = b.dataset.go;
   if (go === 'return' || go === 'ship') {
@@ -323,6 +327,12 @@ function renderFiles() {
 }
 
 $('#extractBtn').addEventListener('click', (e) => busy(e.target, async () => {
+  // Reading a new order on the page of a finished one: clear the old order, keep what was just pasted/added.
+  if (ship.finished) {
+    const text = $('#orderText').value, files = ship.files;
+    resetShip();
+    $('#orderText').value = text; ship.files = files; renderFiles();
+  }
   const form = new FormData();
   form.append('text', $('#orderText').value);
   for (const f of ship.files) form.append('files', f.blob, f.name);
@@ -1396,6 +1406,18 @@ function discardDraft() {
   });
   setDraftStatus('');
 }
+// Typing a new order on the page of a finished one: drop the old rates and "Label ready" card and
+// treat it as a new order (saved as a new draft), keeping what is on the page.
+function leaveFinished() {
+  if (!ship.finished) return;
+  ship.finished = false;
+  ship.draftId = null;
+  draftGen++;
+  resetRates();
+  $('#labelCard').classList.add('hidden');
+  setShipDevices(null);
+}
+$('#tab-ship').addEventListener('input', leaveFinished, true);
 $('#tab-ship').addEventListener('input', scheduleDraftSave);
 $('#tab-ship').addEventListener('change', scheduleDraftSave);
 window.addEventListener('pagehide', () => saveDraftNow({ keepalive: true }));
