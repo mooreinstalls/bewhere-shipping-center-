@@ -796,6 +796,35 @@ function rememberCustomer(addr, user) {
     }
   } catch (e) { console.warn('remember customer:', e.message); }
 }
+// A customer's shipments: a company matches by company name (all its locations);
+// a person with no company matches by name + full street address + ZIP.
+function customerKeys(a) {
+  if (norm(a.company)) return [`c:${norm(a.company)}`];
+  if (norm(a.street1) && norm(a.zip)) return [`a:${norm(a.name)}|${norm(a.street1)}|${norm(a.street2)}|${norm(a.zip).slice(0, 5)}`];
+  return [];
+}
+function shipmentIndex() {
+  const idx = new Map();
+  for (const r of db.prepare("SELECT id, recipient FROM shipments WHERE status IN ('purchased','voided') ORDER BY COALESCE(purchased_at, created_at) DESC").all()) {
+    let a = {};
+    try { a = JSON.parse(r.recipient || '{}'); } catch { /* skip */ }
+    for (const k of customerKeys(a)) { if (!idx.has(k)) idx.set(k, []); idx.get(k).push(r.id); }
+  }
+  return idx;
+}
+function customerShipmentIds(c, idx) {
+  const ids = new Set();
+  for (const k of customerKeys(c)) for (const id of idx.get(k) || []) ids.add(id);
+  return [...ids];
+}
+app.get('/api/customers/:id/shipments', wrap((req, res) => {
+  const c = db.prepare('SELECT * FROM customers WHERE id=?').get(Number(req.params.id));
+  if (!c) throw Object.assign(new Error('Not found'), { status: 404 });
+  const ids = customerShipmentIds(c, shipmentIndex());
+  res.json(ids.map((id) => getShipment(id)).filter(Boolean)
+    .sort((a, b) => (b.purchased_at || b.created_at) - (a.purchased_at || a.created_at)).slice(0, 300));
+}));
+
 app.get('/api/customers', wrap((req, res) => {
   const q = String(req.query.q || '').trim();
   const like = `%${q}%`;
@@ -803,6 +832,10 @@ app.get('/api/customers', wrap((req, res) => {
     ? db.prepare(`SELECT * FROM customers WHERE name LIKE ? OR company LIKE ? OR city LIKE ? OR email LIKE ? OR phone LIKE ? OR zip LIKE ?
         ORDER BY COALESCE(last_used_at, updated_at) DESC LIMIT 50`).all(like, like, like, like, like, like)
     : db.prepare('SELECT * FROM customers ORDER BY COALESCE(company, name) COLLATE NOCASE LIMIT 1000').all();
+  if (req.query.counts) {
+    const idx = shipmentIndex();
+    for (const c of rows) c.shipment_count = customerShipmentIds(c, idx).length;
+  }
   res.json(rows);
 }));
 app.post('/api/customers', wrap((req, res) => {
