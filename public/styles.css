@@ -120,10 +120,9 @@ button:disabled { opacity: .55; cursor: default; }
 .seg button:hover { background: rgba(255, 255, 255, .6); }
 .seg button.active { background: #fff; color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(16, 24, 40, .12); }
 .small-seg button { font-size: 13px; padding: 5px 12px; }
-.rate-go { align-items: flex-end; }
-.rate-go > * { margin-top: 0; margin-bottom: 0; }
-.shipdate { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted, #6b7280); }
-.shipdate input { width: auto; min-width: 150px; }
+.step-head .grow { flex: 1; min-width: 0; }
+.shipdate { flex: none; display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted, #6b7280); margin: 0; }
+.shipdate input { width: 128px; min-width: 0; padding: 4px 6px; font-size: 12px; height: auto; }
 .rate-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin: 6px 0 12px; }
 .rate-bar .seg { margin: 0; }
 .rate-sort-wrap { display: flex; align-items: center; gap: 6px; font-size: 13px; }

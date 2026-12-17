@@ -196,7 +196,8 @@
               </div>
 
               <div class="card step" id="step5">
-                <div class="step-head"><span class="num">5</span><div><h2>Rates</h2><p id="fromSummary"></p></div></div>
+                <div class="step-head"><span class="num">5</span><div class="grow"><h2>Rates</h2><p id="fromSummary"></p></div>
+                  <label class="shipdate" title="Day the package goes to UPS/FedEx. Leave empty for today.">Ship date <input type="date" id="shipDate"></label></div>
                 <div class="shipfrom">
                   <div class="muted small" id="shipFromLabel">Ship from</div>
                   <div class="seg small-seg" id="shipFromSeg">
@@ -224,10 +225,7 @@
                     <label class="check" id="returnToOtherWrap"><input type="checkbox" id="returnToOther"> Undeliverable packages go back to this address (otherwise to BeWhere, Douglassville)</label>
                   </div>
                 </div>
-                <div class="row wrap rate-go">
-                  <label class="shipdate">Ship date (blank = today) <input type="date" id="shipDate" title="Day the package goes to UPS/FedEx. Leave empty for today."></label>
-                  <button id="rateBtn" class="btn primary">Compare rates</button>
-                </div>
+                <div class="row"><button id="rateBtn" class="btn primary">Compare rates</button></div>
                 <div id="ratesList"></div>
               </div>
 

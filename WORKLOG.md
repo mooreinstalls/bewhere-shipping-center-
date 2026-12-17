@@ -62,3 +62,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-17 | — | RMAs made more direct: 4 steps (Received → Inspected → Sent to BeWhere → Closed) with one next-step button; Not arrived yet and Ivan helping are tags; RMA / case # required and never auto-numbered (case # read from BeWhere's email); older RMAs converted; error messages from the server now show instead of “Server error” |
 | 2026-12-17 | — | RMAs: Received date editable (Details → Received); New RMA's Received follows Opened; future dates refused; change logged |
 | 2026-12-17 | — | RMAs: tap the Received step to change its date; "Received on" date sits beside the steps |
+| 2026-12-17 | 1:11 PM | Ship date moved to the top-right corner of the Rates card, smaller. |
