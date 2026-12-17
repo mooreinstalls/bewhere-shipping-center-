@@ -1058,10 +1058,14 @@ async function loadHistory() {
   if (historyFilter === 'transit') list = transit;
   const box = clear($('#historyList'));
   if (!list.length) { box.append(el('div', { class: 'empty' }, q ? 'Nothing matches that search.' : 'No shipments yet. Labels you buy show up here.')); return; }
-  for (const s of list) {
+  for (const s of list) box.append(historyItem(s, loadHistory));
+}
+
+/** One shipment in History (also used under a customer). `reload` redraws the list it sits in. */
+function historyItem(s, reload) {
     const trackOut = el('div', { class: 'small muted' });
     const trackSpan = el('span', {}, trackLine(s.tracking_status, s.tracking_updated_at));
-    box.append(el('div', { class: 'list-item' },
+    return el('div', { class: 'list-item' },
       el('div', { class: 'top' },
         el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', whoEls(s, 'RETURN · ')),
         el('span', { class: 'muted small' }, fmtDate(s.created_at))),
@@ -1073,7 +1077,7 @@ async function loadHistory() {
       trackOut,
       s.status === 'purchased' ? el('div', { class: 'row wrap' },
         labelLinks(s),
-        deviceListButtons(s, loadHistory),
+        deviceListButtons(s, reload),
         el('button', { onclick: (e) => busy(e.target, async () => {
           const r = await api('POST', `/api/shipments/${s.id}/track`);
           trackSpan.textContent = trackLine(r.tracking.status, Date.now());
@@ -1084,7 +1088,7 @@ async function loadHistory() {
         el('button', { class: 'danger', onclick: (e) => busy(e.target, async () => {
           if (!confirm('Void this label and request a refund? Only do this if it has not been used.')) return;
           await api('POST', `/api/shipments/${s.id}/void`);
-          loadHistory();
+          reload();
         }) }, 'Void'))
       : s.status === 'voided' ? el('div', { class: 'row wrap' }, el('button', { onclick: () => reship(s) }, 'Reship'))
       : s.status === 'error' ? el('div', { class: 'row wrap' },
@@ -1092,9 +1096,8 @@ async function loadHistory() {
         el('button', { class: 'danger', onclick: async () => {
           if (!confirm('Delete this failed label attempt from history?')) return;
           await api('DELETE', `/api/shipments/${s.id}`);
-          loadHistory();
-        } }, 'Delete')) : null));
-  }
+          reload();
+        } }, 'Delete')) : null);
 }
 
 // Reship: start a new shipment to the same address with the same devices and
@@ -1690,10 +1693,26 @@ function openCustomerEditor(c) {
 
 async function loadCustomers() {
   const q = $('#customerSearch').value.trim();
-  const list = await api('GET', `/api/customers?q=${encodeURIComponent(q)}`);
+  const list = await api('GET', `/api/customers?counts=1&q=${encodeURIComponent(q)}`);
   const box = clear($('#customersList'));
   if (!list.length) { box.append(el('div', { class: 'empty' }, q ? 'No customer matches that search.' : 'No saved customers yet. Click “+ Add customer”, or buy a label and the customer is saved automatically.')); return; }
   for (const c of list) {
+    // Shipping history for this customer, shown under it on demand.
+    const histBox = el('div', { class: 'cust-hist hidden' });
+    const loadCustHist = async () => {
+      const ships = await api('GET', `/api/customers/${c.id}/shipments`);
+      clear(histBox).append(ships.length
+        ? el('div', {}, ...ships.map((s) => historyItem(s, loadCustHist)))
+        : el('div', { class: 'empty' }, 'No labels bought for this customer yet.'));
+    };
+    const histBtn = el('button', { onclick: (e) => busy(e.target, async () => {
+      const open = histBox.classList.contains('hidden');
+      if (open) await loadCustHist();
+      histBox.classList.toggle('hidden', !open);
+      histLabel(open);
+    }) });
+    const histLabel = (open) => { setTimeout(() => { histBtn.textContent = `${open ? 'Hide' : 'Shipping'} history (${c.shipment_count ?? 0})`; }); };
+    histLabel(false);
     box.append(el('div', { class: 'list-item' },
       el('div', { class: 'top' }, el('strong', {}, custLabel(c)),
         el('span', { class: 'muted small' }, c.last_used_at ? `last shipped ${fmtDate(c.last_used_at)}` : '')),
@@ -1703,11 +1722,13 @@ async function loadCustomers() {
         el('button', { class: 'primary', onclick: () => shipToCustomer(c, 'outbound') }, 'Ship to'),
         el('button', { onclick: () => shipToCustomer(c, 'return') }, 'Return label'),
         el('button', { onclick: () => { openCustomerEditor(c); window.scrollTo(0, 0); } }, 'Edit'),
+        histBtn,
         el('button', { class: 'danger', onclick: async () => {
           if (!confirm(`Delete ${custLabel(c)} from customers? Past shipments are not affected.`)) return;
           await api('DELETE', `/api/customers/${c.id}`);
           loadCustomers();
-        } }, 'Delete'))));
+        } }, 'Delete')),
+      histBox));
   }
 }
 async function shipToCustomer(c, kind) {

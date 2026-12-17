@@ -497,3 +497,6 @@ details.devlist summary { cursor: pointer; font-size: 13px; color: var(--ink-2);
 
 /* Device list: Order # box wide enough for long portal order numbers */
 .wo-label input { min-width: 260px; font-variant-numeric: tabular-nums; }
+.cust-hist { margin-top: 10px; padding-left: 12px; border-left: 3px solid var(--line, #e5e7eb); display: flex; flex-direction: column; gap: 8px; }
+.cust-hist.hidden { display: none; }
+.cust-hist .list-item { background: var(--bg-soft, #f8f7fc); }
