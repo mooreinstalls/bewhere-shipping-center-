@@ -1182,11 +1182,20 @@ async function renderSettings() {
     : cfg.test_mode ? 'TEST mode: labels are free and not valid for shipping.' : 'LIVE Shippo key: labels cost real money.'));
   mi.append(el('p', { class: 'small muted' }, `AI order reading: ${cfg.ai_available ? 'on' : 'off (no ANTHROPIC_API_KEY)'} · Test labels purchased: ${cfg.test_labels_purchased}`));
   if (isAdmin) {
-    const live = el('input', { type: 'checkbox', checked: cfg.live_purchases_enabled, disabled: cfg.test_labels_purchased < 1 && !cfg.live_purchases_enabled });
+    const live = el('input', { type: 'checkbox', checked: cfg.live_purchases_enabled, disabled: !cfg.test_label_passed && !cfg.live_purchases_enabled });
     live.addEventListener('change', async () => {
       try { cfg = { ...cfg, ...(await api('PUT', '/api/settings', { live_purchases_enabled: live.checked })) }; renderMode(); toast('Saved'); } catch (e) { live.checked = !live.checked; toast(e.message, 6000); }
     });
     mi.append(el('label', { class: 'check' }, live, 'Allow live postage purchases (needs a live Shippo key on the server and at least one successful test label)'));
+    const t = await api('GET', '/api/admin/test-shipments');
+    if (t.n > 0) {
+      mi.append(el('div', { class: 'row wrap' }, el('button', { class: 'btn danger small', onclick: (e) => busy(e.target, async () => {
+        if (!confirm(`Delete ${t.n} TEST record(s) (${t.labels || 0} test label(s) plus test quotes and failed tries)? Live labels are not touched. This can't be undone.`)) return;
+        const r = await api('DELETE', '/api/admin/test-shipments');
+        toast(`Deleted ${r.deleted} test record(s).`);
+        renderSettings();
+      }) }, `Clear test labels & quotes (${t.n})`)));
+    }
   }
   if (!isAdmin) return;
 

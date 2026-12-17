@@ -57,3 +57,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-17 | — | Customs for shipments to Canada / other countries: Customs card on New shipment filled from new device customs fields in Settings → Devices; Shippo customs declaration; Open customs invoice; RMA “Ship these devices…”. RMA side step renamed from Titan to Ivan |
 | 2026-12-17 | — | RMAs: ship several in one box (batch number, combined issue labels), priority Urgent / Normal / Can wait |
 | 2026-12-17 | — | RMAs: paste BeWhere's email to fill serials, tracking and arrival day; request kept on the RMA; results Repairable / Damaged |
+| 2026-12-17 | 12:50 AM | Settings (admin): Clear test labels & quotes button deletes everything made with the Shippo TEST key; live labels, customers and drafts untouched. Live-postage switch remembers that a test label passed. |

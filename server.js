@@ -196,6 +196,8 @@ function chooseFrom(b, { isReturn = false } = {}) {
 function testLabelsPurchased() {
   return db.prepare("SELECT COUNT(*) AS n FROM shipments WHERE status IN ('purchased','voided') AND test_mode = 1").get().n;
 }
+/** Test labels count toward the live-postage check even after they are cleared. */
+const testLabelPassed = () => testLabelsPurchased() > 0 || !!getSetting('test_label_passed');
 
 function settingsPayload() {
   return {
@@ -213,13 +215,24 @@ function settingsPayload() {
     carrier_accounts: getSetting('carrier_accounts') || [],
     carrier_preference: getSetting('carrier_preference') || 'cheapest',
     live_purchases_enabled: !!getSetting('live_purchases_enabled'),
-    test_labels_purchased: testLabelsPurchased(),
+    test_labels_purchased: testLabelsPurchased(), test_label_passed: testLabelPassed(),
     catalog: catalog(),
   };
 }
 
 // ---------- config & settings ----------
 app.get('/api/config', (req, res) => res.json({ ...settingsPayload(), user: { username: req.user.username, role: req.user.role } }));
+
+// Admin: remove everything made with the Shippo TEST key (labels, quotes, failed tries).
+// Live labels are never touched. Saved customers and drafts stay.
+app.get('/api/admin/test-shipments', requireAdmin, wrap((_req, res) => {
+  res.json(db.prepare("SELECT COUNT(*) AS n, SUM(status IN ('purchased','voided')) AS labels FROM shipments WHERE test_mode = 1").get());
+}));
+app.delete('/api/admin/test-shipments', requireAdmin, wrap((_req, res) => {
+  if (testLabelsPurchased() > 0) setSetting('test_label_passed', true);
+  const r = db.prepare('DELETE FROM shipments WHERE test_mode = 1').run();
+  res.json({ deleted: r.changes });
+}));
 
 app.put('/api/settings', requireAdmin, wrap((req, res) => {
   const b = req.body || {};
@@ -250,7 +263,7 @@ app.put('/api/settings', requireAdmin, wrap((req, res) => {
   }
   if (b.live_purchases_enabled != null) {
     const on = !!b.live_purchases_enabled;
-    if (on && testLabelsPurchased() < 1) throw bad('Buy at least one TEST label successfully before enabling live postage.');
+    if (on && !testLabelPassed()) throw bad('Buy at least one TEST label successfully before enabling live postage.');
     setSetting('live_purchases_enabled', on);
   }
   res.json(settingsPayload());
