@@ -6,7 +6,7 @@
 import express from 'express';
 import { db, rowToShipment } from './db.js';
 import { requireAdmin } from './auth.js';
-import { rmaIssueLabel } from './rmalabel.js';
+import { rmaIssueLabel, rmaBatchLabel } from './rmalabel.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS rmas (
@@ -30,6 +30,15 @@ CREATE TABLE IF NOT EXISTS rmas (
 );
 CREATE INDEX IF NOT EXISTS idx_rma_stage ON rmas(stage, opened_on);
 `);
+for (const sql of [
+  // urgent | normal | later ("can wait": collect and ship with the next batch)
+  "ALTER TABLE rmas ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal'",
+  // Several RMAs shipped together in one box share a batch number (BATCH-2026-0001),
+  // used as the shipment's Order #, which links the label back to each of them.
+  'ALTER TABLE rmas ADD COLUMN batch TEXT',
+]) {
+  try { db.exec(sql); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
+}
 
 // Workflow: device comes back from a BeWhere customer → inspected → result sent
 // to BeWhere support → (Ivan brought in only when more help is needed) → closed.
@@ -39,6 +48,7 @@ export const STAGE_NAMES = {
   reported: 'Sent to BeWhere support', ivan: 'With Ivan', closed: 'Closed',
 };
 export const RESULTS = ['', 'No fault found', 'Faulty', 'Physical damage', 'Battery issue', 'Needs more help'];
+export const PRIORITIES = ['urgent', 'normal', 'later'];
 const ADDRESS_FIELDS = ['name', 'company', 'street1', 'street2', 'city', 'state', 'zip', 'country', 'phone', 'email'];
 const JSON_COLS = ['customer', 'items', 'log', 'stage_at'];
 
@@ -98,6 +108,8 @@ export function cleanRma(b) {
     resolution: str(b.resolution, 500),
     inbound_tracking: str(b.inbound_tracking, 80),
     ivan_notes: str(b.ivan_notes, 5000),
+    priority: PRIORITIES.includes(b.priority) ? b.priority : 'normal',
+    batch: str(b.batch, 40).toUpperCase(),
     notes: str(b.notes, 5000),
   };
 }
@@ -105,9 +117,9 @@ export function cleanRma(b) {
 export function getRma(id) { return rowToRma(db.prepare('SELECT * FROM rmas WHERE id=?').get(id)); }
 
 /** Labels made in the app for this RMA (Order # = RMA #). */
-function linkedShipments(rmaNumber) {
-  return db.prepare(`SELECT * FROM shipments WHERE order_number = ? COLLATE NOCASE AND status IN ('purchased','voided')
-    ORDER BY COALESCE(purchased_at, created_at)`).all(rmaNumber).map(rowToShipment)
+function linkedShipments(rmaNumber, batch = '') {
+  return db.prepare(`SELECT * FROM shipments WHERE (order_number = ? COLLATE NOCASE OR (? <> '' AND order_number = ? COLLATE NOCASE))
+    AND status IN ('purchased','voided') ORDER BY COALESCE(purchased_at, created_at)`).all(rmaNumber, batch || '', batch || '').map(rowToShipment)
     .map((s) => ({
       id: s.id, kind: s.kind, status: s.status, carrier: s.carrier, service: s.service,
       tracking_number: s.tracking_number, tracking_url: s.tracking_url, tracking_status: s.tracking_status,
@@ -115,20 +127,21 @@ function linkedShipments(rmaNumber) {
       test_mode: s.test_mode, delivery: s.delivery,
     }));
 }
-const withLinks = (r) => (r ? { ...r, shipments: linkedShipments(r.rma_number) } : r);
+const withLinks = (r) => (r ? { ...r, shipments: linkedShipments(r.rma_number, r.batch) } : r);
 
-export function listRmas({ q = '', stage = '' } = {}) {
+export function listRmas({ q = '', stage = '', priority = '' } = {}) {
   const where = [];
   const args = [];
+  if (PRIORITIES.includes(priority)) { where.push('priority = ?'); args.push(priority); }
   if (stage === 'open') where.push("stage <> 'closed'");
   else if (STAGES.includes(stage)) { where.push('stage = ?'); args.push(stage); }
   if (q) {
-    where.push('(rma_number LIKE ? OR order_number LIKE ? OR customer LIKE ? OR items LIKE ? OR inbound_tracking LIKE ? OR notes LIKE ? OR ivan_notes LIKE ?)');
+    where.push('(rma_number LIKE ? OR order_number LIKE ? OR customer LIKE ? OR items LIKE ? OR inbound_tracking LIKE ? OR notes LIKE ? OR ivan_notes LIKE ? OR batch LIKE ?)');
     const like = `%${q}%`;
-    args.push(like, like, like, like, like, like, like);
+    args.push(like, like, like, like, like, like, like, like);
   }
   return db.prepare(`SELECT * FROM rmas ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-    ORDER BY (stage = 'closed'), opened_on DESC, id DESC LIMIT 500`).all(...args).map(rowToRma).map(withLinks);
+    ORDER BY (stage = 'closed'), (priority = 'urgent') DESC, opened_on DESC, id DESC LIMIT 500`).all(...args).map(rowToRma).map(withLinks);
 }
 
 export function rmaCounts() {
@@ -176,22 +189,22 @@ function save(id, data, user) {
 
 // ---------- routes ----------
 rmaRouter.get('/rmas', wrap((req, res) => {
-  res.json({ rmas: listRmas({ q: str(req.query.q, 100), stage: str(req.query.stage, 20) }), counts: rmaCounts(), stages: STAGES, stage_names: STAGE_NAMES });
+  res.json({ rmas: listRmas({ q: str(req.query.q, 100), stage: str(req.query.stage, 20), priority: str(req.query.priority, 10) }), counts: rmaCounts(), stages: STAGES, stage_names: STAGE_NAMES });
 }));
 rmaRouter.get('/rmas/next-number', wrap((_req, res) => res.json({ rma_number: nextRmaNumber() })));
 // One line per device, so the file can be sorted and filtered by serial or result.
 rmaRouter.get('/rmas.csv', wrap((_req, res) => {
-  const head = ['RMA #', 'Stage', 'Opened', 'Received', 'Sent to support', 'Ivan', 'Closed', 'Company', 'Contact', 'Original order #',
+  const head = ['RMA #', 'Priority', 'Batch', 'Stage', 'Opened', 'Received', 'Sent to support', 'Ivan', 'Closed', 'Company', 'Contact', 'Original order #',
     'Customer reported', 'Serial', 'Device', 'Result', 'Finding', 'Outcome', 'Return tracking', 'Ivan notes', 'Notes'];
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const day = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
   const lines = [head.map(q).join(',')];
   for (const r of db.prepare('SELECT * FROM rmas ORDER BY id').all().map(rowToRma)) {
-    const links = linkedShipments(r.rma_number).filter((s) => s.status === 'purchased' && s.kind === 'return');
+    const links = linkedShipments(r.rma_number, r.batch).filter((s) => s.status === 'purchased' && s.kind === 'return');
     const inbound = [r.inbound_tracking, ...links.map((s) => s.tracking_number)].filter(Boolean).join(' ');
     const a = r.stage_at || {};
     for (const i of r.items.length ? r.items : [{}]) {
-      lines.push([r.rma_number, STAGE_NAMES[r.stage], r.opened_on, day(a.received), day(a.reported), day(a.ivan), r.closed_on,
+      lines.push([r.rma_number, r.priority, r.batch, STAGE_NAMES[r.stage], r.opened_on, day(a.received), day(a.reported), day(a.ivan), r.closed_on,
         r.customer.company, r.customer.name, r.order_number, r.reason, i.serial, i.device, i.result, i.finding,
         r.resolution, inbound, r.ivan_notes, r.notes].map(q).join(','));
     }
@@ -200,6 +213,53 @@ rmaRouter.get('/rmas.csv', wrap((_req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="rmas-${today()}.csv"`);
   res.send('\uFEFF' + lines.join('\r\n'));
 }));
+// ---------- shipping several RMAs together ----------
+export function nextBatchNumber(year = new Date().getFullYear()) {
+  const rows = db.prepare('SELECT DISTINCT batch FROM rmas WHERE batch LIKE ?').all(`BATCH-${year}-%`);
+  let n = 0;
+  for (const r of rows) { const m = /^BATCH-\d{4}-(\d+)$/i.exec(r.batch); if (m) n = Math.max(n, Number(m[1])); }
+  return `BATCH-${year}-${String(n + 1).padStart(4, '0')}`;
+}
+const idList = (v) => [...new Set(String(v || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 200);
+
+// Put the chosen RMAs in one batch (a new number, or the one they already share).
+rmaRouter.post('/rmas/batch', wrap((req, res) => {
+  const ids = idList((req.body?.ids || []).join(','));
+  if (ids.length < 1) throw bad('Pick the RMAs to ship together.');
+  const rmas = ids.map(getRma).filter(Boolean);
+  if (rmas.length !== ids.length) throw bad('One of those RMAs no longer exists. Reload the list.');
+  const existing = [...new Set(rmas.map((r) => r.batch).filter(Boolean))];
+  // Reuse a batch only when every picked RMA is already in that same batch.
+  const batch = existing.length === 1 && rmas.every((r) => r.batch === existing[0]) ? existing[0] : nextBatchNumber();
+  const who = req.user?.username || '';
+  const now = Date.now();
+  db.exec('BEGIN');
+  try {
+    for (const r of rmas) {
+      if (r.batch === batch) continue;
+      const log = [...r.log, { t: now, by: who, m: `Shipping with ${batch} (${rmas.length} RMAs)${r.batch ? `, was ${r.batch}` : ''}` }].slice(-200);
+      db.prepare('UPDATE rmas SET batch=?, log=?, updated_at=?, updated_by=? WHERE id=?').run(batch, JSON.stringify(log), now, who, r.id);
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  res.json({ batch, rmas: ids.map(getRma) });
+}));
+
+// One PDF for a box holding several RMAs: a cover list, then each RMA's issue sheet.
+rmaRouter.get('/rmas/issue-labels', wrap(async (req, res) => {
+  const ids = idList(req.query.ids);
+  const rmas = ids.map(getRma).filter(Boolean);
+  if (!rmas.length) throw bad('Pick the RMAs to print.');
+  const batch = [...new Set(rmas.map((r) => r.batch).filter(Boolean))];
+  const title = batch.length === 1 && rmas.every((r) => r.batch === batch[0]) ? batch[0] : `${rmas.length} RMAs`;
+  const body = await rmaBatchLabel(rmas, title);
+  const name = `${title.replace(/[\\/:*?"<>|]/g, '')} - issues.pdf`;
+  if (req.query.view) res.set('Content-Disposition', `inline; filename="${name}"`);
+  else res.attachment(name);
+  res.removeHeader('Content-Security-Policy');
+  res.type('application/pdf').set('Cache-Control', 'private, no-store').send(body);
+}));
+
 rmaRouter.get('/rmas/:id', wrap((req, res) => {
   const r = withLinks(getRma(Number(req.params.id)));
   if (!r) throw bad('RMA not found.', 404);

@@ -28,6 +28,7 @@ const ADDRESS = [
   ['city', 'City'], ['state', 'State'], ['zip', 'ZIP'], ['country', 'Country'], ['phone', 'Phone'], ['email', 'Email'],
 ];
 const LATE_DAYS = 14;
+const PRIORITY = { urgent: 'Urgent', normal: 'Normal', later: 'Can wait (ship with a batch)' };
 
 const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const parseDay = (s) => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, m - 1, d); };
@@ -68,11 +69,16 @@ export function initRma(h, hooks) {
   let filter = 'open';
   let timer;
   let counts = {};
+  let shownRmas = [];
+  const picked = new Map(); // id → RMA, kept across searches and filters
 
   const search = el('input', { type: 'search', placeholder: 'Search or scan: RMA #, serial, customer, tracking…', autocomplete: 'off' });
   const strip = el('div', { class: 'rma-strip', role: 'group', 'aria-label': 'Step' });
   const editor = el('div', { class: 'card hidden rma-editor' });
   const list = el('div');
+  const bulk = el('div', { class: 'bulkbar rma-bulk hidden' });
+  const prio = el('select', { 'aria-label': 'Priority', class: 'rma-prio-filter', onchange: () => load() },
+    el('option', { value: '' }, 'Any priority'), Object.entries(PRIORITY).map(([v, t]) => el('option', { value: v }, v === 'later' ? 'Can wait' : t)));
   const searchBox = el('div', { class: 'search' }, search);
   searchBox.insertAdjacentHTML('afterbegin', '<svg class="ico"><use href="#i-search"/></svg>');
 
@@ -81,9 +87,11 @@ export function initRma(h, hooks) {
     editor,
     el('div', { class: 'card' },
       el('div', { class: 'toolbar' }, searchBox,
+        prio,
         el('button', { class: 'btn primary', onclick: () => openEditor(null) }, '+ New RMA'),
         el('a', { class: 'btn ghost', href: '/api/rmas.csv' }, 'Export CSV')),
-      el('p', { class: 'muted small' }, `Scan a serial into the search box to find its RMA. Open RMAs older than ${LATE_DAYS} days are marked late.`),
+      el('p', { class: 'muted small' }, `Scan a serial into the search box to find its RMA. Tick several RMAs to ship them in one box. Open RMAs older than ${LATE_DAYS} days are marked late.`),
+      bulk,
       list));
 
   search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 250); });
@@ -106,10 +114,14 @@ export function initRma(h, hooks) {
     const q = search.value.trim();
     let rmas;
     try {
-      const r = await api('GET', `/api/rmas?stage=${encodeURIComponent(filter === 'all' ? '' : filter)}&q=${encodeURIComponent(q)}`);
+      const r = await api('GET', `/api/rmas?stage=${encodeURIComponent(filter === 'all' ? '' : filter)}&priority=${encodeURIComponent(prio.value)}&q=${encodeURIComponent(q)}`);
       rmas = r.rmas; counts = r.counts;
+      // Keep picks current (stage, devices) when they are in the new list.
+      for (const x of rmas) if (picked.has(x.id)) picked.set(x.id, x);
+      shownRmas = rmas;
     } catch (e) { clear(list).append(msg('bad', e.message)); return; }
     renderStrip();
+    renderBulk();
     clear(list);
     if (!rmas.length) {
       list.append(el('div', { class: 'empty' }, q ? 'No RMA matches that search.'
@@ -144,9 +156,13 @@ export function initRma(h, hooks) {
     const types = [...new Set(r.items.map((i) => i.device).filter(Boolean))];
     const facts = [r.items.length ? `${plural(r.items.length, 'device')}${types.length ? ` (${types.join(', ')})` : ''}` : null,
       r.items.length ? resultSummary(r.items) : null, r.reason && `reported: ${r.reason}`, r.order_number && `order ${r.order_number}`].filter(Boolean).join(' · ');
-    return el('div', { class: 'list-item' },
+    const pick = el('input', { type: 'checkbox', 'aria-label': `Select ${r.rma_number}`, checked: picked.has(r.id),
+      onchange: (e) => { if (e.target.checked) picked.set(r.id, r); else picked.delete(r.id); renderBulk(); } });
+    return el('div', { class: `list-item${r.priority === 'urgent' ? ' rma-urgent' : ''}` },
       el('div', { class: 'top' },
-        el('span', { class: 'rma-title' }, el('strong', {}, r.rma_number), el('span', {}, who(r.customer)),
+        el('label', { class: 'pick rma-title' }, pick, el('strong', {}, r.rma_number), el('span', {}, who(r.customer)),
+          r.priority === 'urgent' ? el('span', { class: 'rma-tag urgent' }, 'Urgent') : r.priority === 'later' ? el('span', { class: 'rma-tag later' }, 'Can wait') : null,
+          r.batch ? el('span', { class: 'rma-tag batch' }, r.batch) : null,
           r.customer?.company && r.customer?.name ? el('span', { class: 'muted small' }, r.customer.name) : null),
         el('span', { class: `small ${late ? 'rma-late' : 'muted'}` },
           `Opened ${fmtDay(r.opened_on)}`, r.stage === 'closed' ? ` · closed ${fmtDay(r.closed_on)}` : ` · ${plural(d, 'day')} open${late ? ' (late)' : ''}`)),
@@ -161,6 +177,33 @@ export function initRma(h, hooks) {
         r.items.length && r.stage !== 'expected' ? el('button', { onclick: (e) => copyReport(r, e.target) }, 'Copy report for support') : null,
         r.items.length ? el('a', { class: 'button', href: `/api/rmas/${r.id}/issue-label?view=1`, target: '_blank', rel: 'noopener' }, 'Print issue label') : null,
         r.stage === 'expected' ? el('button', { onclick: () => returnLabel(r) }, 'Return label') : null));
+  }
+
+  // ---------- several RMAs in one box ----------
+  function renderBulk() {
+    const sel = [...picked.values()];
+    bulk.classList.toggle('hidden', !sel.length && !shownRmas.length);
+    const devs = sel.reduce((n, r) => n + r.items.length, 0);
+    const visible = shownRmas.filter((r) => r.stage !== 'closed');
+    const all = el('input', { type: 'checkbox', 'aria-label': 'Select all open RMAs shown',
+      checked: visible.length > 0 && visible.every((r) => picked.has(r.id)),
+      onchange: (e) => { for (const r of visible) { if (e.target.checked) picked.set(r.id, r); else picked.delete(r.id); } load(); } });
+    bulk.replaceChildren(
+      el('label', { class: 'check' }, all, el('span', {}, sel.length ? `${plural(sel.length, 'RMA')} · ${plural(devs, 'device')} picked` : `Select all open shown (${visible.length})`)),
+      sel.length ? el('div', { class: 'row wrap' },
+        el('button', { class: 'primary', onclick: (e) => busy(e.target, () => shipTogether(sel)) }, 'Ship together…'),
+        el('a', { class: 'button', href: `/api/rmas/issue-labels?view=1&ids=${sel.map((r) => r.id).join(',')}`, target: '_blank', rel: 'noopener' }, 'Print issue labels'),
+        el('button', { class: 'ghost', onclick: () => { picked.clear(); load(); } }, 'Clear')) : null);
+  }
+
+  /** One box for several RMAs: give them one batch number and open New shipment with all their devices. */
+  async function shipTogether(sel) {
+    const r = await api('POST', '/api/rmas/batch', { ids: sel.map((x) => x.id) });
+    const all = { items: r.rmas.flatMap((x) => x.items) };
+    const customers = [...new Set(r.rmas.map((x) => who(x.customer)))];
+    picked.clear();
+    hooks.startShipment({ kind: 'outbound', address: {}, orderNumber: r.batch, items: shipItems(all) });
+    toast(`${r.batch}: ${plural(r.rmas.length, 'RMA')} (${customers.slice(0, 3).join(', ')}${customers.length > 3 ? '…' : ''}) in one box. Pick the address; customs appears for Canada.`, 7000);
   }
 
   async function move(r, stage) {
@@ -327,6 +370,8 @@ export function initRma(h, hooks) {
       el('h3', {}, 'Details'),
       el('div', { class: 'grid' },
         el('label', {}, 'RMA #', input('rma_number')),
+        el('label', {}, 'Priority', f.priority = el('select', {}, Object.entries(PRIORITY).map(([v, t]) => el('option', { value: v, selected: v === (data.priority || 'normal') }, t)))),
+        el('label', {}, 'Shipping batch (set by “Ship together”)', input('batch', { placeholder: 'Not in a batch' })),
         el('label', {}, 'Opened', input('opened_on', { type: 'date' })),
         el('label', {}, 'Return tracking (if the customer used their own label)', input('inbound_tracking')),
         el('label', {}, 'Outcome from BeWhere support (replace, credit…)', input('resolution')),
@@ -365,6 +410,7 @@ export function initRma(h, hooks) {
         items: items.map((i) => ({ serial: String(i.serial || '').trim(), device: String(i.device || '').trim(), result: i.result || '', finding: String(i.finding || '').trim() })),
         reason: String(data.reason || '').trim(), resolution: f.resolution.value.trim(), inbound_tracking: f.inbound_tracking.value.trim(),
         ivan_notes: f.ivan_notes.value.trim(), notes: f.notes.value.trim(),
+        priority: f.priority.value, batch: f.batch.value.trim(),
       };
     }
 

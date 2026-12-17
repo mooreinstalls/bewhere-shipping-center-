@@ -42,6 +42,45 @@ function wrap(text, font, size, width) {
 
 const day = (ms) => (ms ? new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
 
+/** Several RMAs in one box: a cover list, then each RMA's own issue sheet. */
+export async function rmaBatchLabel(rmas, title) {
+  const out = await PDFDocument.create();
+  out.setTitle(`${safe(title)} - issues`);
+  const reg = await out.embedFont(StandardFonts.Helvetica);
+  const bold = await out.embedFont(StandardFonts.HelveticaBold);
+  const devices = rmas.reduce((n, r) => n + r.items.length, 0);
+  let page; let y;
+  const cover = () => {
+    page = out.addPage([W, H]);
+    page.drawRectangle({ x: 0, y: H - 40, width: W, height: 40, color: BLACK });
+    page.drawText(safe(title), { x: M, y: H - 27, size: 16, font: bold, color: rgb(1, 1, 1) });
+    y = H - 56;
+  };
+  const line = (t, size = 9, font = reg, x = M) => {
+    for (const l of wrap(t, font, size, W - x - M)) {
+      if (y < M + 14) cover();
+      page.drawText(l, { x, y, size, font, color: BLACK }); y -= size + 3;
+    }
+  };
+  cover();
+  line(`${rmas.length} RMA${rmas.length === 1 ? '' : 's'} - ${devices} device${devices === 1 ? '' : 's'} in this box`, 11, bold);
+  line('Each RMA has its own issue sheet after this page.', 8);
+  y -= 6;
+  for (const r of rmas) {
+    const cust = [r.customer?.company, r.customer?.name].filter(Boolean).join(' - ') || '-';
+    const counts = {};
+    for (const i of r.items) counts[i.result || 'not inspected'] = (counts[i.result || 'not inspected'] || 0) + 1;
+    line(`${r.rma_number}  ${cust}`, 10, bold);
+    line(`${r.items.length} device(s): ${Object.entries(counts).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(', ') || '-'}`, 9, reg, M + 10);
+    y -= 3;
+  }
+  for (const r of rmas) {
+    const one = await PDFDocument.load(await rmaIssueLabel(r));
+    for (const pg of await out.copyPages(one, one.getPageIndices())) out.addPage(pg);
+  }
+  return Buffer.from(await out.save());
+}
+
 /**
  * @param r RMA (as getRma returns it)
  * @param {{perDevice?: boolean}} opts perDevice: one label per device instead of one list

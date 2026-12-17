@@ -51,7 +51,7 @@ export function mountCustoms(root, h, hooks) {
   const itemsKey = () => JSON.stringify(hooks.items().filter((i) => i.device && Number(i.quantity) > 0).map((i) => [i.device, Number(i.quantity)]));
 
   function fresh() {
-    const rma = /^RMA-/i.test(hooks.orderNumber() || '');
+    const rma = /^(RMA|BATCH)-/i.test(hooks.orderNumber() || '');
     return {
       contents_type: hooks.kind() === 'return' || rma ? 'RETURN_MERCHANDISE' : 'MERCHANDISE',
       contents_explanation: '', non_delivery: 'RETURN', signer: hooks.user() || '', duties: 'recipient', aes_itn: '',
