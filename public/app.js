@@ -410,23 +410,39 @@ function readRecipient() {
 }
 $('#recipientForm').addEventListener('input', (e) => { e.target.classList.remove('missing', 'unverified'); resetRates(); renderSummary(); });
 
-$('#validateBtn').addEventListener('click', (e) => busy(e.target, async () => {
+// Same address apart from letter case, spacing, dots and ZIP+4?
+const normAddr = (f, v) => {
+  const t = String(v || '').toUpperCase().replace(/[.,#]/g, '').replace(/\s+/g, ' ').trim();
+  return f === 'zip' ? t.replace(/[^0-9A-Z]/g, '').slice(0, 5) : t;
+};
+let addrPassed = ''; // the last Ship to address that passed the check, so re-comparing doesn't check again
+const addrKey = (r) => JSON.stringify(['street1', 'street2', 'city', 'state', 'zip', 'country'].map((f) => normAddr(f, r[f])));
+
+/**
+ * Asks the carrier whether the Ship to address is real and shows the answer under Ship to.
+ * Returns { ok } — ok is false when the address failed or the carrier suggests a different one.
+ */
+async function checkAddress({ onUse } = {}) {
   const box = clear($('#validateMsgs'));
-  const v = await api('POST', '/api/validate-address', readRecipient());
+  const cur = readRecipient();
+  const v = await api('POST', '/api/validate-address', cur);
   if (v.is_valid === true) box.append(msg('ok', 'The carrier address check passed.'));
   else if (v.is_valid === false) box.append(msg('bad', 'The address could not be verified.'));
   else box.append(msg('info', 'Address checked.'));
   for (const m of v.messages) box.append(msg('warn', m));
-  const s = v.suggestion;
-  const cur = readRecipient();
-  const diffs = ['street1', 'street2', 'city', 'state', 'zip'].filter((f) => (s[f] || '') !== (cur[f] || ''));
+  const s = v.suggestion || {};
+  const diffs = ['street1', 'street2', 'city', 'state', 'zip'].filter((f) => s[f] != null && normAddr(f, s[f]) !== normAddr(f, cur[f]));
   if (diffs.length) {
     box.append(el('div', { class: 'msg info' },
       `Suggested: ${[s.street1, s.street2, s.city, s.state, s.zip].filter(Boolean).join(', ')}`, el('br'),
-      el('button', { class: 'link', onclick: () => { fillRecipient({ ...cur, ...pick(s, diffs) }); clear(box); toast('Suggestion applied'); } }, 'Use suggestion')));
+      el('button', { class: 'link', onclick: () => { fillRecipient({ ...cur, ...pick(s, diffs) }); clear(box); toast('Suggestion applied'); onUse?.(); } }, 'Use suggestion')));
   }
   if (v.is_residential != null) box.append(msg('info', v.is_residential ? 'Residential address' : 'Commercial address'));
-}));
+  const ok = v.is_valid !== false && !diffs.length;
+  if (ok) addrPassed = addrKey(readRecipient());
+  return { ok, v, diffs, suggestion: s };
+}
+$('#validateBtn').addEventListener('click', (e) => busy(e.target, () => checkAddress()));
 const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
 
 // ======================= SHIP: devices =======================
@@ -604,7 +620,32 @@ function resetRates() {
   renderSummary();
 }
 
-$('#rateBtn').addEventListener('click', (e) => busy(e.target, async () => {
+$('#rateBtn').addEventListener('click', (e) => busy(e.target, () => compareRates()));
+
+// Compare rates checks the Ship to address with the carrier first. If it fails, or the
+// carrier suggests a different one, the choice is shown here before any prices.
+async function compareRates({ skipCheck = false } = {}) {
+  if (!skipCheck && addrKey(readRecipient()) !== addrPassed) {
+    let res = null;
+    try { res = await checkAddress({ onUse: () => compareRates().catch((x) => toast(x.message, 6000)) }); } catch (err) {
+      $('#validateMsgs').append(msg('warn', `Address check didn't work (${err.message}). Rates are shown anyway.`));
+    }
+    if (res && !res.ok) {
+      const box = clear($('#ratesList'));
+      const s = res.suggestion;
+      box.append(el('div', { class: 'msg warn addr-gate' },
+        el('strong', {}, res.v.is_valid === false ? 'UPS/FedEx could not verify this address.' : 'The carrier suggests a different address.'),
+        res.diffs.length ? el('div', {}, `Suggested: ${[s.street1, s.street2, s.city, s.state, s.zip].filter(Boolean).join(', ')}`) : null,
+        ...res.v.messages.map((m) => el('div', { class: 'small' }, m)),
+        el('div', { class: 'row wrap' },
+          res.diffs.length ? el('button', { class: 'btn primary small', onclick: (e) => busy(e.target, async () => {
+            fillRecipient({ ...readRecipient(), ...pick(s, res.diffs) }); toast('Suggestion applied'); await compareRates();
+          }) }, 'Use suggestion & compare rates') : null,
+          el('button', { class: 'btn small', onclick: (e) => busy(e.target, () => compareRates({ skipCheck: true })) }, 'Keep my address & compare rates'))));
+      box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      return;
+    }
+  }
   const body = {
     recipient: readRecipient(),
     parcels: validPackages(ship.packages),
@@ -616,7 +657,7 @@ $('#rateBtn').addEventListener('click', (e) => busy(e.target, async () => {
   };
   const s = await api('POST', ship.kind === 'return' ? '/api/returns' : '/api/rates', body);
   showShipmentRates(s);
-}));
+}
 
 // ---- ship date: empty = today; up to 14 days ahead ----
 const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
