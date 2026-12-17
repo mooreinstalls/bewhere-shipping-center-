@@ -36,6 +36,8 @@ for (const sql of [
   // Several RMAs shipped together in one box share a batch number (BATCH-2026-0001),
   // used as the shipment's Order #, which links the label back to each of them.
   'ALTER TABLE rmas ADD COLUMN batch TEXT',
+  // What BeWhere asked for (their email, pasted), e.g. "is it repairable or damaged?"
+  'ALTER TABLE rmas ADD COLUMN request TEXT',
 ]) {
   try { db.exec(sql); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
 }
@@ -47,7 +49,7 @@ export const STAGE_NAMES = {
   expected: 'Expected', received: 'Received', inspecting: 'Inspecting',
   reported: 'Sent to BeWhere support', ivan: 'With Ivan', closed: 'Closed',
 };
-export const RESULTS = ['', 'No fault found', 'Faulty', 'Physical damage', 'Battery issue', 'Needs more help'];
+export const RESULTS = ['', 'Repairable - can go back to client', 'Damaged - not repairable', 'No fault found', 'Faulty', 'Physical damage', 'Battery issue', 'Needs more help'];
 export const PRIORITIES = ['urgent', 'normal', 'later'];
 const ADDRESS_FIELDS = ['name', 'company', 'street1', 'street2', 'city', 'state', 'zip', 'country', 'phone', 'email'];
 const JSON_COLS = ['customer', 'items', 'log', 'stage_at'];
@@ -110,6 +112,7 @@ export function cleanRma(b) {
     ivan_notes: str(b.ivan_notes, 5000),
     priority: PRIORITIES.includes(b.priority) ? b.priority : 'normal',
     batch: str(b.batch, 40).toUpperCase(),
+    request: str(b.request, 10000),
     notes: str(b.notes, 5000),
   };
 }
@@ -136,9 +139,9 @@ export function listRmas({ q = '', stage = '', priority = '' } = {}) {
   if (stage === 'open') where.push("stage <> 'closed'");
   else if (STAGES.includes(stage)) { where.push('stage = ?'); args.push(stage); }
   if (q) {
-    where.push('(rma_number LIKE ? OR order_number LIKE ? OR customer LIKE ? OR items LIKE ? OR inbound_tracking LIKE ? OR notes LIKE ? OR ivan_notes LIKE ? OR batch LIKE ?)');
+    where.push('(rma_number LIKE ? OR order_number LIKE ? OR customer LIKE ? OR items LIKE ? OR inbound_tracking LIKE ? OR notes LIKE ? OR ivan_notes LIKE ? OR batch LIKE ? OR request LIKE ?)');
     const like = `%${q}%`;
-    args.push(like, like, like, like, like, like, like, like);
+    args.push(like, like, like, like, like, like, like, like, like);
   }
   return db.prepare(`SELECT * FROM rmas ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
     ORDER BY (stage = 'closed'), (priority = 'urgent') DESC, opened_on DESC, id DESC LIMIT 500`).all(...args).map(rowToRma).map(withLinks);
@@ -171,6 +174,12 @@ function save(id, data, user) {
   // Going back a step (a mistake, or more work needed) clears the later steps' dates.
   const at = STAGES.indexOf(data.stage);
   for (const s of STAGES.slice(at + 1)) delete stageAt[s];
+  // A new RMA for a device that arrived earlier (date from BeWhere's email or typed
+  // as Opened): Received is that day, not the day it was entered.
+  if (!old && stageAt.received && data.opened_on < today()) {
+    const [y, m, d] = data.opened_on.split('-').map(Number);
+    stageAt.received = new Date(y, m - 1, d, 12).getTime();
+  }
   let closed = old?.closed_on || null;
   if (data.stage === 'closed' && old?.stage !== 'closed') closed = today();
   if (data.stage !== 'closed') closed = null;

@@ -53,3 +53,5 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-17 | — | New RMAs tab (own module): steps Received → Inspecting → Sent to BeWhere support → With Ivan (optional) → Closed with dates; scan serials (one or many); result per device; Copy report for support; return label / ship to customer from an RMA; Start RMA from History; CSV export |
 | 2026-12-17 | — | RMAs: Print issue label (4×6 PDF listing each device's serial, result and finding, to put in the box), or one label per device |
 | 2026-12-17 | — | Customs for shipments to Canada / other countries: Customs card on New shipment filled from new device customs fields in Settings → Devices; Shippo customs declaration; Open customs invoice; RMA “Ship these devices…”. RMA side step renamed from Titan to Ivan |
+| 2026-12-17 | — | RMAs: ship several in one box (batch number, combined issue labels), priority Urgent / Normal / Can wait |
+| 2026-12-17 | — | RMAs: paste BeWhere's email to fill serials, tracking and arrival day; request kept on the RMA; results Repairable / Damaged |

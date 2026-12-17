@@ -21,7 +21,7 @@ const NAMES = {
 };
 // Main path; "With Ivan" is a side step only taken when more help is needed.
 const NEXT = { expected: 'received', received: 'inspecting', inspecting: 'reported', reported: 'closed', ivan: 'closed' };
-const RESULTS = ['No fault found', 'Faulty', 'Physical damage', 'Battery issue', 'Needs more help'];
+const RESULTS = ['Repairable - can go back to client', 'Damaged - not repairable', 'No fault found', 'Faulty', 'Physical damage', 'Battery issue', 'Needs more help'];
 const REASONS = ['Not powering on', 'Not reporting / no GPS', 'Battery drains fast', 'Physical damage', 'Wrong item shipped', 'No longer needed'];
 const ADDRESS = [
   ['street1', 'Street', 'span2'], ['street2', 'Apt / suite / floor', 'span2'],
@@ -37,12 +37,72 @@ const fmtDay = (s) => (s ? parseDay(s).toLocaleDateString([], { month: 'short', 
 const shortDay = (ms) => new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
 const who = (c) => c?.company || c?.name || 'Customer not entered';
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+// The line of BeWhere's email that says what they want to know (else its first real line).
+function askLine(t) {
+  const lines = String(t).split('\n').map((l) => l.trim()).filter((l) => l && !/^(hello|hi|dear|thanks|thank you|regards|best)\b/i.test(l));
+  const ask = lines.find((l) => /please|let us know|could you|can you|check|look/i.test(l)) || lines[0] || '';
+  return ask.length > 160 ? `${ask.slice(0, 157)}…` : ask;
+}
 const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
 
 function resultSummary(items) {
   const n = {};
   for (const i of items) n[i.result || 'Not inspected yet'] = (n[i.result || 'Not inspected yet'] || 0) + 1;
   return Object.entries(n).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(', ');
+}
+
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const dayKeyOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/**
+ * Reads an email from BeWhere about a device coming in, e.g.
+ * "This device BSPAC41253129333167 arrived on Friday. Tracking number: 879801292560 …"
+ * Returns { serials, tracking, arrived (YYYY-MM-DD or ''), arrivedText, request }.
+ * Only what is written is used: nothing is guessed.
+ */
+export function parseRmaEmail(text, now = new Date()) {
+  const t = String(text || '').replace(/\r/g, '');
+  const tracking = [];
+  for (const m of t.matchAll(/tracking\s*(?:number|no\.?|#)?s?\s*(?:is|:|#)?\s*([A-Z0-9]{8,35})\b/gi)) tracking.push(m[1].toUpperCase());
+  for (const m of t.matchAll(/\b1Z[0-9A-Z]{16}\b/gi)) tracking.push(m[0].toUpperCase());
+  const trk = new Set(tracking);
+
+  // Serials: long codes with letters and digits (BSPAC41253129333167), 15-digit
+  // IMEIs, or long numbers right after "device", "serial", "SN" or "IMEI".
+  const serials = [];
+  for (const m of t.matchAll(/\b[A-Z0-9]{10,30}\b/gi)) {
+    const tok = m[0].toUpperCase();
+    if (trk.has(tok) || serials.includes(tok)) continue;
+    const digits = (tok.match(/\d/g) || []).length;
+    if (digits < 8) continue;
+    const before = t.slice(Math.max(0, m.index - 30), m.index).toLowerCase();
+    if (/tracking|order|invoice|phone|tel|fax|ticket/.test(before.slice(-20))) continue;
+    const named = /(device|serial|s\/n|\bsn\b|imei|unit)s?\W*(number|no\.?|#)?\W*$/.test(before);
+    if (/^\d+$/.test(tok) ? tok.length === 15 || named : /[A-Z]/.test(tok)) serials.push(tok);
+  }
+
+  // "arrived on Friday" / "arrived yesterday" / "arrived on Dec 12" / "arrived 12/12".
+  let arrived = ''; let arrivedText = '';
+  const a = /\b(?:arrived|received|delivered)\s+(?:here\s+|at\s+\w+\s+)?(?:on\s+|last\s+)?(today|yesterday|sunday|monday|tuesday|wednesday|thursday|friday|saturday|[a-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b/i.exec(t);
+  if (a) {
+    arrivedText = a[1];
+    const w = a[1].toLowerCase();
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (w === 'yesterday') d.setDate(d.getDate() - 1);
+    else if (WEEKDAYS.includes(w)) d.setDate(d.getDate() - ((d.getDay() - WEEKDAYS.indexOf(w) + 7) % 7));
+    else if (w !== 'today') {
+      const md = /^([a-z]{3})[a-z]*\.?\s+(\d{1,2})/.exec(w);
+      const sl = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/.exec(w);
+      if (md && MONTHS.includes(md[1])) d.setMonth(MONTHS.indexOf(md[1]), Number(md[2]));
+      else if (sl) d.setFullYear(sl[3] ? Number(sl[3].length === 2 ? `20${sl[3]}` : sl[3]) : d.getFullYear(), Number(sl[1]) - 1, Number(sl[2]));
+      else d.setTime(NaN);
+      // A date later than today without a year means last year.
+      if (!Number.isNaN(d.getTime()) && d > now && !(sl && sl[3])) d.setFullYear(d.getFullYear() - 1);
+    }
+    arrived = Number.isNaN(d.getTime()) ? '' : dayKeyOf(d);
+  }
+  return { serials, tracking: [...trk], arrived, arrivedText, request: t.trim().replace(/\n{3,}/g, '\n\n') };
 }
 
 /** Plain text for BeWhere support: paste into an email or ticket. */
@@ -167,6 +227,7 @@ export function initRma(h, hooks) {
         el('span', { class: `small ${late ? 'rma-late' : 'muted'}` },
           `Opened ${fmtDay(r.opened_on)}`, r.stage === 'closed' ? ` · closed ${fmtDay(r.closed_on)}` : ` · ${plural(d, 'day')} open${late ? ' (late)' : ''}`)),
       steps(r),
+      r.request ? el('div', { class: 'small rma-ask' }, el('b', {}, 'Asked: '), askLine(r.request)) : null,
       facts ? el('div', { class: 'small' }, facts) : null,
       serials.length ? el('div', { class: 'muted small rma-serials' }, `SN: ${serials.slice(0, 8).join(', ')}${serials.length > 8 ? ` +${serials.length - 8} more` : ''}`) : null,
       tracking(r),
@@ -341,6 +402,42 @@ export function initRma(h, hooks) {
     }
     renderItems();
 
+    // BeWhere's email: paste it to fill in serials, tracking and arrival day; the
+    // text is kept as the request (what to look for / what they want to know).
+    const emailText = el('textarea', { rows: 5, placeholder: 'Paste the email from BeWhere, e.g. “This device BSPAC4125… arrived on Friday. Tracking number: …”' });
+    const emailMsg = el('div');
+    f.request = el('textarea', { rows: 3 }, data.request || '');
+    const emailBox = el('div', { class: 'rma-email' },
+      isNew ? el('details', { open: true }, el('summary', {}, 'Start from BeWhere\u2019s email'),
+        emailText,
+        el('div', { class: 'row wrap' }, el('button', { class: 'btn primary', type: 'button', onclick: (e) => busy(e.target, fillFromEmail) }, 'Fill in from email')),
+        emailMsg) : null,
+      el('label', {}, 'What BeWhere asked / what to look for', f.request));
+    async function fillFromEmail() {
+      const r = parseRmaEmail(emailText.value);
+      clear(emailMsg);
+      if (!emailText.value.trim()) { emailMsg.append(msg('warn', 'Paste the email first.')); return; }
+      const before = items.length;
+      addSerials(r.serials.join(' '));
+      if (r.tracking.length && !f.inbound_tracking.value.trim()) f.inbound_tracking.value = r.tracking.join(' ');
+      if (r.arrived) { f.opened_on.value = r.arrived; stage = 'received'; drawSteps(); }
+      if (!f.request.value.trim()) f.request.value = r.request;
+      const found = [
+        r.serials.length ? `${plural(items.length - before, 'serial')} added (${r.serials.join(', ')})` : 'No serial number found: scan or type it below',
+        r.tracking.length ? `tracking ${r.tracking.join(', ')}` : null,
+        r.arrived ? `arrived ${r.arrivedText} (${fmtDay(r.arrived)}): set as the Opened date` : null,
+      ].filter(Boolean).join(' · ');
+      emailMsg.append(msg(r.serials.length ? 'ok' : 'warn', found + '. Check them, then pick the customer and save.'));
+      // Already on another RMA? (BeWhere may write again about the same device.)
+      for (const sn of r.serials) {
+        try {
+          const hit = (await api('GET', `/api/rmas?stage=&q=${encodeURIComponent(sn)}`)).rmas.filter((x) => x.items.some((i) => i.serial.toUpperCase() === sn));
+          if (hit.length) emailMsg.append(msg('warn', `${sn} is already on ${hit.map((x) => `${x.rma_number} (${NAMES[x.stage]})`).join(', ')}. Open that RMA instead if it is the same return.`));
+        } catch { /* the check is a help, not required */ }
+      }
+      scan.focus({ preventScroll: true });
+    }
+
     const ivanBox = el('details', { class: 'rma-ivan', open: data.stage === 'ivan' || !!data.ivan_notes },
       el('summary', {}, 'Ivan (only when more help is needed)'),
       el('label', {}, 'What Ivan was asked, who, ticket #, answer', f.ivan_notes = el('textarea', { rows: 3 }, data.ivan_notes || '')));
@@ -352,6 +449,7 @@ export function initRma(h, hooks) {
       el('div', { class: 'card-head' }, el('h2', {}, isNew ? `New RMA ${data.rma_number}` : `${data.rma_number} · ${who(data.customer)}`),
         el('button', { class: 'btn ghost small', onclick: close }, 'Close')),
       stepsBox,
+      emailBox,
       el('h3', {}, 'Devices'),
       el('div', { class: 'rma-scanrow' }, scanDevice, scan),
       scanMsg,
@@ -410,7 +508,7 @@ export function initRma(h, hooks) {
         items: items.map((i) => ({ serial: String(i.serial || '').trim(), device: String(i.device || '').trim(), result: i.result || '', finding: String(i.finding || '').trim() })),
         reason: String(data.reason || '').trim(), resolution: f.resolution.value.trim(), inbound_tracking: f.inbound_tracking.value.trim(),
         ivan_notes: f.ivan_notes.value.trim(), notes: f.notes.value.trim(),
-        priority: f.priority.value, batch: f.batch.value.trim(),
+        priority: f.priority.value, batch: f.batch.value.trim(), request: f.request.value.trim(),
       };
     }
 

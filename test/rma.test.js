@@ -1,0 +1,47 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseRmaEmail, supportReport } from '../public/rma.js';
+
+// Thursday, Dec 17 2026
+const NOW = new Date(2026, 11, 17, 10, 0);
+
+test('reads the BeWhere "device arrived" email', () => {
+  const r = parseRmaEmail(`Hello Cliff
+
+This device BSPAC41253129333167 arrived on Friday. Tracking number: 879801292560
+
+
+When you are done with the investigation on the device, please let us know if it is repairable and could be returned to the client or if is damaged.
+
+Thanks.`, NOW);
+  assert.deepEqual(r.serials, ['BSPAC41253129333167']);
+  assert.deepEqual(r.tracking, ['879801292560']);
+  assert.equal(r.arrived, '2026-12-11'); // the Friday before
+  assert.match(r.request, /repairable/);
+});
+
+test('several devices, IMEIs, UPS tracking, dated arrival', () => {
+  const r = parseRmaEmail('Devices BSPAC41253129333167, BSPAC41253129333168 and IMEI 352094081234567 were received on Dec 3. UPS 1Z999AA10123456784. Call 610-555-0100.', NOW);
+  assert.deepEqual(r.serials, ['BSPAC41253129333167', 'BSPAC41253129333168', '352094081234567']);
+  assert.deepEqual(r.tracking, ['1Z999AA10123456784']);
+  assert.equal(r.arrived, '2026-12-03');
+});
+
+test('nothing is guessed when the email does not say', () => {
+  const r = parseRmaEmail('Please look at the attached unit when you can. Order 12345678.', NOW);
+  assert.deepEqual(r.serials, []);
+  assert.deepEqual(r.tracking, []);
+  assert.equal(r.arrived, '');
+});
+
+test('arrival "today" and a weekday that is today', () => {
+  assert.equal(parseRmaEmail('It arrived today', NOW).arrived, '2026-12-17');
+  assert.equal(parseRmaEmail('It arrived on Thursday', NOW).arrived, '2026-12-17');
+  assert.equal(parseRmaEmail('It arrived yesterday', NOW).arrived, '2026-12-16');
+});
+
+test('support report lists every device with its result', () => {
+  const txt = supportReport({ rma_number: 'RMA-2026-0001', customer: { company: 'Acme' }, opened_on: '2026-12-12', stage_at: {},
+    items: [{ serial: 'BSPAC41253129333167', device: 'BeSol+', result: 'Repairable - can go back to client', finding: 'Loose battery connector' }] });
+  assert.match(txt, /BSPAC41253129333167 — Repairable - can go back to client: Loose battery connector/);
+});
