@@ -1,0 +1,384 @@
+// RMAs tab: devices BeWhere customers send back. Steps: Expected → Received →
+// Inspecting → Sent to BeWhere support → (With Titan, only when more help is
+// needed) → Closed. Serial numbers are scanned one after another, so an RMA
+// holds one device or many, each with its own result.
+// Talks to /api/rmas (src/rma.js). A return label made from an RMA uses the RMA #
+// as its Order #, which is how its tracking shows here.
+//
+// initRma(h, hooks): h = shared helpers from app.js; hooks:
+//   devices()                 → device codes from Settings
+//   isAdmin()                 → may delete
+//   customerPicker(root, cb)  → saved-customer search (as on New shipment)
+//   pickToAddress(c)          → saved customer → address fields
+//   startShipment({kind, address, orderNumber, items}) → opens New shipment / Return label
+//   trackLine(status, at)     → plain-words tracking line
+//   onCount(n)                → open RMA count for the menu badge
+
+const STAGES = ['expected', 'received', 'inspecting', 'reported', 'titan', 'closed'];
+const NAMES = {
+  expected: 'Expected', received: 'Received', inspecting: 'Inspecting',
+  reported: 'Sent to BeWhere support', titan: 'With Titan', closed: 'Closed',
+};
+// Main path; "With Titan" is a side step only taken when more help is needed.
+const NEXT = { expected: 'received', received: 'inspecting', inspecting: 'reported', reported: 'closed', titan: 'closed' };
+const RESULTS = ['No fault found', 'Faulty', 'Physical damage', 'Battery issue', 'Needs more help'];
+const REASONS = ['Not powering on', 'Not reporting / no GPS', 'Battery drains fast', 'Physical damage', 'Wrong item shipped', 'No longer needed'];
+const ADDRESS = [
+  ['street1', 'Street', 'span2'], ['street2', 'Apt / suite / floor', 'span2'],
+  ['city', 'City'], ['state', 'State'], ['zip', 'ZIP'], ['country', 'Country'], ['phone', 'Phone'], ['email', 'Email'],
+];
+const LATE_DAYS = 14;
+
+const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const parseDay = (s) => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, m - 1, d); };
+const daysOpen = (s) => Math.max(0, Math.floor((Date.now() - parseDay(s)) / 864e5));
+const fmtDay = (s) => (s ? parseDay(s).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '');
+const shortDay = (ms) => new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
+const who = (c) => c?.company || c?.name || 'Customer not entered';
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+
+function resultSummary(items) {
+  const n = {};
+  for (const i of items) n[i.result || 'Not inspected yet'] = (n[i.result || 'Not inspected yet'] || 0) + 1;
+  return Object.entries(n).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(', ');
+}
+
+/** Plain text for BeWhere support: paste into an email or ticket. */
+export function supportReport(r) {
+  const at = r.stage_at || {};
+  const lines = [
+    `RMA ${r.rma_number}`,
+    `Customer: ${[r.customer?.company, r.customer?.name].filter(Boolean).join(' — ') || '—'}`,
+    r.order_number ? `Original order #: ${r.order_number}` : null,
+    `Received: ${at.received ? new Date(at.received).toLocaleDateString() : fmtDay(r.opened_on)}`,
+    r.reason ? `Customer reported: ${r.reason}` : null,
+    '',
+    `Devices (${r.items.length}):`,
+    ...r.items.map((i, n) => `${n + 1}. ${[i.device, i.serial && `SN ${i.serial}`].filter(Boolean).join(' · ') || 'Device'} — ${i.result || 'not inspected yet'}${i.finding ? `: ${i.finding}` : ''}`),
+    r.items.length > 1 ? `Summary: ${resultSummary(r.items)}` : null,
+    r.notes ? `\nNotes: ${r.notes}` : null,
+  ];
+  return lines.filter((l) => l !== null).join('\n');
+}
+
+export function initRma(h, hooks) {
+  const { $, el, clear, msg, busy, api, toast, fmtDate } = h;
+  const root = $('#tab-rma');
+  let filter = 'open';
+  let timer;
+  let counts = {};
+
+  const search = el('input', { type: 'search', placeholder: 'Search or scan: RMA #, serial, customer, tracking…', autocomplete: 'off' });
+  const strip = el('div', { class: 'rma-strip', role: 'group', 'aria-label': 'Step' });
+  const editor = el('div', { class: 'card hidden rma-editor' });
+  const list = el('div');
+  const searchBox = el('div', { class: 'search' }, search);
+  searchBox.insertAdjacentHTML('afterbegin', '<svg class="ico"><use href="#i-search"/></svg>');
+
+  root.replaceChildren(
+    strip,
+    editor,
+    el('div', { class: 'card' },
+      el('div', { class: 'toolbar' }, searchBox,
+        el('button', { class: 'btn primary', onclick: () => openEditor(null) }, '+ New RMA'),
+        el('a', { class: 'btn ghost', href: '/api/rmas.csv' }, 'Export CSV')),
+      el('p', { class: 'muted small' }, `Scan a serial into the search box to find its RMA. Open RMAs older than ${LATE_DAYS} days are marked late.`),
+      list));
+
+  search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 250); });
+  search.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); load(); } });
+
+  function renderStrip() {
+    const open = STAGES.filter((s) => s !== 'closed').reduce((n, s) => n + (counts[s] || 0), 0);
+    hooks.onCount?.(open);
+    const btn = (key, label, n) => el('button', {
+      class: `rma-chip${filter === key ? ' active' : ''}${key === 'titan' && n ? ' titan' : ''}`, 'aria-pressed': filter === key ? 'true' : 'false',
+      onclick: () => { filter = key; load(); },
+    }, el('b', {}, n), el('span', {}, label));
+    strip.replaceChildren(
+      btn('open', 'All open', open),
+      ...STAGES.map((s) => btn(s, NAMES[s], counts[s] || 0)),
+      btn('all', 'Everything', Object.values(counts).reduce((a, b) => a + b, 0)));
+  }
+
+  async function load() {
+    const q = search.value.trim();
+    let rmas;
+    try {
+      const r = await api('GET', `/api/rmas?stage=${encodeURIComponent(filter === 'all' ? '' : filter)}&q=${encodeURIComponent(q)}`);
+      rmas = r.rmas; counts = r.counts;
+    } catch (e) { clear(list).append(msg('bad', e.message)); return; }
+    renderStrip();
+    clear(list);
+    if (!rmas.length) {
+      list.append(el('div', { class: 'empty' }, q ? 'No RMA matches that search.'
+        : filter === 'open' || filter === 'all' ? 'No RMAs yet. Click “+ New RMA” when a device comes back from a customer.'
+          : `Nothing in “${NAMES[filter]}”.`));
+      return;
+    }
+    for (const r of rmas) list.append(item(r));
+  }
+
+  /** Step bar: done steps show their date; With Titan only appears once it was used. */
+  function steps(r, onPick) {
+    const at = r.stage_at || {};
+    const cur = STAGES.indexOf(r.stage);
+    // In the list, optional steps (Expected, With Titan) only show when they were
+    // used; the editor shows every step so any can be picked.
+    const shown = STAGES.filter((s) => onPick || !['expected', 'titan'].includes(s) || r.stage === s || at[s]);
+    return el('ol', { class: 'rma-steps' }, shown.map((s) => {
+      const i = STAGES.indexOf(s);
+      const state = s === r.stage ? 'now' : (i < cur || at[s]) && i <= cur ? 'done' : 'todo';
+      const label = [el('span', {}, NAMES[s]), at[s] && state !== 'todo' ? el('small', {}, shortDay(at[s])) : null];
+      return el('li', { class: `${state}${s === 'titan' ? ' titan' : ''}` },
+        onPick ? el('button', { type: 'button', onclick: () => onPick(s), 'aria-current': state === 'now' ? 'step' : null }, label) : label);
+    }));
+  }
+
+  function item(r) {
+    const next = NEXT[r.stage];
+    const d = daysOpen(r.opened_on);
+    const late = r.stage !== 'closed' && d > LATE_DAYS;
+    const serials = r.items.map((i) => i.serial).filter(Boolean);
+    const types = [...new Set(r.items.map((i) => i.device).filter(Boolean))];
+    const facts = [r.items.length ? `${plural(r.items.length, 'device')}${types.length ? ` (${types.join(', ')})` : ''}` : null,
+      r.items.length ? resultSummary(r.items) : null, r.reason && `reported: ${r.reason}`, r.order_number && `order ${r.order_number}`].filter(Boolean).join(' · ');
+    return el('div', { class: 'list-item' },
+      el('div', { class: 'top' },
+        el('span', { class: 'rma-title' }, el('strong', {}, r.rma_number), el('span', {}, who(r.customer)),
+          r.customer?.company && r.customer?.name ? el('span', { class: 'muted small' }, r.customer.name) : null),
+        el('span', { class: `small ${late ? 'rma-late' : 'muted'}` },
+          `Opened ${fmtDay(r.opened_on)}`, r.stage === 'closed' ? ` · closed ${fmtDay(r.closed_on)}` : ` · ${plural(d, 'day')} open${late ? ' (late)' : ''}`)),
+      steps(r),
+      facts ? el('div', { class: 'small' }, facts) : null,
+      serials.length ? el('div', { class: 'muted small rma-serials' }, `SN: ${serials.slice(0, 8).join(', ')}${serials.length > 8 ? ` +${serials.length - 8} more` : ''}`) : null,
+      tracking(r),
+      el('div', { class: 'row wrap' },
+        next ? el('button', { class: 'primary', onclick: (e) => busy(e.target, () => move(r, next)) }, `Next: ${NAMES[next]}`) : null,
+        ['inspecting', 'reported'].includes(r.stage) ? el('button', { onclick: (e) => busy(e.target, () => move(r, 'titan')) }, 'Get Titan involved') : null,
+        el('button', { onclick: () => openEditor(r) }, 'Open'),
+        r.items.length && r.stage !== 'expected' ? el('button', { onclick: (e) => copyReport(r, e.target) }, 'Copy report for support') : null,
+        r.stage === 'expected' ? el('button', { onclick: () => returnLabel(r) }, 'Return label') : null));
+  }
+
+  async function move(r, stage) {
+    await api('POST', `/api/rmas/${r.id}/stage`, { stage });
+    toast(`${r.rma_number} → ${NAMES[stage]}`);
+    load();
+  }
+
+  async function copyReport(r, btn) {
+    const text = supportReport(r);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Report copied. Paste it into the email or ticket for BeWhere support.', 5000);
+      if (btn) { const t = btn.textContent; btn.textContent = 'Copied ✓'; setTimeout(() => { btn.textContent = t; }, 2000); }
+    } catch {
+      // Clipboard blocked: show the text so it can be selected and copied by hand.
+      const ta = el('textarea', { rows: Math.min(20, text.split('\n').length + 1), readonly: true }, text);
+      const box = el('div', { class: 'msg info' }, 'Copy this report (select all, then copy):', ta);
+      (btn?.closest('.list-item, .rma-editor') || list).append(box);
+      ta.focus(); ta.select();
+    }
+  }
+
+  function tracking(r) {
+    const lines = [];
+    const link = (num, url) => (url && /^https:\/\//.test(url) ? el('a', { href: url, target: '_blank', rel: 'noopener' }, num) : num);
+    for (const s of r.shipments || []) {
+      if (s.status === 'voided') continue;
+      lines.push(el('div', { class: 'small' },
+        el('b', {}, s.kind === 'return' ? 'Coming back: ' : 'Sent out: '),
+        `${s.carrier || ''} `, s.tracking_number ? link(s.tracking_number, s.tracking_url) : 'label',
+        ' · ', hooks.trackLine(s.tracking_status, s.tracking_updated_at), s.test_mode ? ' · TEST' : ''));
+    }
+    if (r.inbound_tracking) lines.push(el('div', { class: 'small' }, el('b', {}, 'Coming back: '), r.inbound_tracking));
+    return lines.length ? el('div', {}, lines) : null;
+  }
+
+  // Return label (customer → BeWhere), or sending devices back to the customer.
+  const shipItems = (r) => {
+    const known = new Set(hooks.devices());
+    const n = {};
+    for (const i of r.items) if (known.has(i.device)) n[i.device] = (n[i.device] || 0) + 1;
+    return Object.entries(n).map(([device, quantity]) => ({ device, quantity }));
+  };
+  function returnLabel(r) {
+    hooks.startShipment({ kind: 'return', address: r.customer, orderNumber: r.rma_number, items: shipItems(r) });
+    toast(`Return label for ${r.rma_number}: check the address and boxes, then compare rates.`, 5000);
+  }
+  function shipBack(r) {
+    hooks.startShipment({ kind: 'outbound', address: r.customer, orderNumber: r.rma_number, items: shipItems(r) });
+    toast(`Shipment for ${r.rma_number}: check devices and boxes, then compare rates.`, 5000);
+  }
+
+  // ---------- editor ----------
+  async function openEditor(r, prefill = null) {
+    const isNew = !r;
+    const data = r ? structuredClone(r) : {
+      rma_number: '', opened_on: todayKey(), stage: 'received', stage_at: {}, customer: { country: 'US' }, order_number: '',
+      items: [], reason: '', resolution: '', inbound_tracking: '', titan_notes: '', notes: '', log: [], ...prefill,
+    };
+    if (isNew && !data.rma_number) {
+      try { data.rma_number = (await api('GET', '/api/rmas/next-number')).rma_number; } catch { /* server fills it on save */ }
+    }
+    let stage = data.stage;
+    const f = {};
+    const input = (key, attrs = {}) => (f[key] = el('input', { value: data[key] ?? '', autocomplete: 'off', ...attrs }));
+    const uid = Math.random().toString(36).slice(2, 8);
+
+    // Step bar: click a step to set it.
+    const stepsBox = el('div');
+    const drawSteps = () => stepsBox.replaceChildren(steps({ ...data, stage, stage_at: { ...data.stage_at, [stage]: data.stage_at?.[stage] || Date.now() } }, (s) => { stage = s; drawSteps(); titanBox.open = titanBox.open || s === 'titan'; }));
+
+    // Customer.
+    const cust = {};
+    const custIn = (k, attrs = {}) => (cust[k] = el('input', { value: data.customer?.[k] || '', autocomplete: 'off', ...attrs }));
+    const picker = el('div', { class: 'picker' }, el('div', { class: 'search' }, el('input', { type: 'search', placeholder: 'Find a saved customer (name, company, city, phone…)', autocomplete: 'off' })), el('div', { class: 'picker-results hidden' }));
+    hooks.customerPicker(picker, (c) => { const a = hooks.pickToAddress(c); for (const k of Object.keys(cust)) cust[k].value = a[k] || ''; toast(`${who(c)} filled in.`); });
+    const addrDetails = el('details', { class: 'rma-addr' }, el('summary', {}, 'Address (only needed to make a return label)'),
+      el('div', { class: 'grid' }, ADDRESS.map(([k, label, cls]) => el('label', { class: cls || '' }, label, custIn(k, { type: k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text' })))));
+
+    // Devices: scan serials one after another.
+    const items = (data.items || []).map((i) => ({ ...i }));
+    const devList = `rma-devs-${uid}`;
+    const resList = `rma-res-${uid}`;
+    const scanDevice = el('select', { 'aria-label': 'Device type for the next scans' },
+      el('option', { value: '' }, 'Device type…'), hooks.devices().map((d) => el('option', { value: d }, d)));
+    scanDevice.value = hooks.devices().includes(store.get('rma.device')) ? store.get('rma.device') : '';
+    scanDevice.addEventListener('change', () => store.set('rma.device', scanDevice.value));
+    const scan = el('input', { class: 'rma-scan', placeholder: 'Scan or type a serial / IMEI, then Enter', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', enterkeyhint: 'next' });
+    const scanMsg = el('div', { class: 'small muted', role: 'status' });
+    const itemsBox = el('div');
+    const countEl = el('span', { class: 'muted small' });
+
+    function addSerials(raw) {
+      const list = String(raw).split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
+      let added = 0; const dup = [];
+      for (const sn of list) {
+        if (items.some((i) => i.serial.toUpperCase() === sn.toUpperCase())) { dup.push(sn); continue; }
+        items.push({ serial: sn, device: scanDevice.value, result: '', finding: '' }); added++;
+      }
+      renderItems();
+      scanMsg.textContent = [added ? `Added ${plural(added, 'device')}.` : '', dup.length ? `Already scanned: ${dup.join(', ')}` : ''].filter(Boolean).join(' ');
+      scanMsg.className = `small ${dup.length ? 'rma-late' : 'muted'}`;
+    }
+    scan.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      if (scan.value.trim()) addSerials(scan.value);
+      scan.value = '';
+    });
+    // Pasting a column of serials adds them all.
+    scan.addEventListener('paste', (e) => {
+      const t = e.clipboardData?.getData('text') || '';
+      if (/[\s,;]/.test(t.trim())) { e.preventDefault(); addSerials(t); scan.value = ''; }
+    });
+
+    function renderItems() {
+      clear(itemsBox);
+      countEl.textContent = items.length ? `${plural(items.length, 'device')} · ${resultSummary(items)}` : '';
+      if (!items.length) { itemsBox.append(el('p', { class: 'muted small' }, 'No devices yet. Scan the first serial above.')); return; }
+      items.forEach((it, i) => itemsBox.append(el('div', { class: 'rma-item' },
+        el('span', { class: 'rma-n' }, i + 1),
+        el('label', {}, 'Serial / IMEI', el('input', { value: it.serial, autocomplete: 'off', oninput: (e) => { it.serial = e.target.value.trim(); } })),
+        el('label', {}, 'Device', el('input', { list: devList, value: it.device, autocomplete: 'off', oninput: (e) => { it.device = e.target.value; } })),
+        el('label', {}, 'Result', el('select', { onchange: (e) => { it.result = e.target.value; countEl.textContent = `${plural(items.length, 'device')} · ${resultSummary(items)}`; } },
+          el('option', { value: '' }, 'Not inspected yet'), RESULTS.map((o) => el('option', { value: o, selected: o === it.result }, o)))),
+        el('label', { class: 'rma-finding' }, 'What you found', el('input', { list: resList, value: it.finding, autocomplete: 'off', oninput: (e) => { it.finding = e.target.value; } })),
+        el('button', { class: 'x', type: 'button', 'aria-label': `Remove ${it.serial || 'device'}`, onclick: () => { items.splice(i, 1); renderItems(); } }, '×'))));
+    }
+    renderItems();
+
+    const titanBox = el('details', { class: 'rma-titan', open: data.stage === 'titan' || !!data.titan_notes },
+      el('summary', {}, 'Titan (only when more help is needed)'),
+      el('label', {}, 'What Titan was asked, who, ticket #, answer', f.titan_notes = el('textarea', { rows: 3 }, data.titan_notes || '')));
+    const out = el('div');
+    const log = (data.log || []).slice().reverse();
+    const current = () => ({ ...data, ...readForm(stage) });
+
+    editor.replaceChildren(...[
+      el('div', { class: 'card-head' }, el('h2', {}, isNew ? `New RMA ${data.rma_number}` : `${data.rma_number} · ${who(data.customer)}`),
+        el('button', { class: 'btn ghost small', onclick: close }, 'Close')),
+      stepsBox,
+      el('h3', {}, 'Devices'),
+      el('div', { class: 'rma-scanrow' }, scanDevice, scan),
+      scanMsg,
+      el('div', { class: 'rma-count' }, countEl),
+      itemsBox,
+      el('datalist', { id: devList }, hooks.devices().map((d) => el('option', { value: d }))),
+      el('datalist', { id: resList }, ['Won\'t power on', 'Not reporting', 'No GPS fix', 'Battery won\'t charge', 'Cracked case', 'Water damage', 'Works normally'].map((d) => el('option', { value: d }))),
+      el('h3', {}, 'Customer'), picker,
+      el('div', { class: 'grid' },
+        el('label', {}, 'Company', custIn('company')),
+        el('label', {}, 'Contact name', custIn('name')),
+        el('label', {}, 'Customer reported', el('input', { list: `rma-why-${uid}`, value: data.reason || '', autocomplete: 'off', oninput: (e) => { data.reason = e.target.value; } })),
+        el('label', {}, 'Original order #', input('order_number'))),
+      el('datalist', { id: `rma-why-${uid}` }, REASONS.map((d) => el('option', { value: d }))),
+      addrDetails,
+      el('h3', {}, 'Details'),
+      el('div', { class: 'grid' },
+        el('label', {}, 'RMA #', input('rma_number')),
+        el('label', {}, 'Opened', input('opened_on', { type: 'date' })),
+        el('label', {}, 'Return tracking (if the customer used their own label)', input('inbound_tracking')),
+        el('label', {}, 'Outcome from BeWhere support (replace, credit…)', input('resolution')),
+        el('label', { class: 'span2' }, 'Notes', f.notes = el('textarea', { rows: 3 }, data.notes || ''))),
+      titanBox,
+      !isNew ? tracking(data) : null,
+      out,
+      el('div', { class: 'row wrap' },
+        el('button', { class: 'btn primary', onclick: (e) => busy(e.target, () => save(false)) }, 'Save'),
+        el('button', { class: 'btn', onclick: (e) => busy(e.target, () => save(true)) }, 'Save & next step'),
+        el('button', { class: 'btn', onclick: (e) => copyReport(current(), e.target) }, 'Copy report for support'),
+        !isNew ? el('button', { class: 'btn', onclick: () => returnLabel(current()) }, 'Return label') : null,
+        !isNew ? el('button', { class: 'btn', onclick: () => shipBack(current()) }, 'Ship to customer') : null,
+        !isNew && hooks.isAdmin() ? el('button', { class: 'btn danger', onclick: (e) => busy(e.target, async () => {
+          if (!confirm(`Delete ${data.rma_number}? Its history is lost. Labels already bought are not affected.`)) return;
+          await api('DELETE', `/api/rmas/${data.id}`);
+          toast(`${data.rma_number} deleted`);
+          close(); load();
+        }) }, 'Delete') : null),
+      log.length ? el('details', { class: 'rma-log' }, el('summary', {}, `History (${log.length})`),
+        el('ul', {}, log.map((l) => el('li', {}, `${fmtDate(l.t)} — ${l.m}${l.by ? ` (${l.by})` : ''}`)))) : null,
+    ].filter(Boolean));
+    drawSteps();
+    editor.classList.remove('hidden');
+    editor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    scan.focus({ preventScroll: true });
+
+    function readForm(st) {
+      if (scan.value.trim()) { addSerials(scan.value); scan.value = ''; }
+      return {
+        rma_number: f.rma_number.value.trim(), opened_on: f.opened_on.value, stage: st, order_number: f.order_number.value.trim(),
+        customer: Object.fromEntries(Object.entries(cust).map(([k, v]) => [k, v.value.trim()])),
+        items: items.map((i) => ({ serial: String(i.serial || '').trim(), device: String(i.device || '').trim(), result: i.result || '', finding: String(i.finding || '').trim() })),
+        reason: String(data.reason || '').trim(), resolution: f.resolution.value.trim(), inbound_tracking: f.inbound_tracking.value.trim(),
+        titan_notes: f.titan_notes.value.trim(), notes: f.notes.value.trim(),
+      };
+    }
+
+    async function save(advance) {
+      clear(out);
+      const body = readForm(advance ? NEXT[stage] || stage : stage);
+      try {
+        const saved = isNew ? await api('POST', '/api/rmas', body) : await api('PUT', `/api/rmas/${data.id}`, body);
+        toast(`${saved.rma_number} saved · ${NAMES[saved.stage]}`);
+        close(); load();
+      } catch (e) { out.append(msg('bad', e.message)); throw e; }
+    }
+  }
+  function close() { editor.classList.add('hidden'); clear(editor); }
+
+  return {
+    load,
+    /** Start an RMA from a shipment in History: customer and order # filled in. */
+    startFrom(s) {
+      return openEditor(null, {
+        stage: 'expected',
+        customer: { ...s.recipient },
+        order_number: s.order_number || '',
+      });
+    },
+  };
+}

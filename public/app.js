@@ -1,5 +1,6 @@
 import { arrivalDate, fmtDay } from '/dates.js';
 import { initDeviceList, mountDeviceList } from '/devicelist.js';
+import { initRma } from '/rma.js';
 // BeWhere Shipping Center — front end. Talks only to our own server (/api);
 // no API keys ever reach the browser.
 
@@ -202,6 +203,7 @@ async function start() {
   renderFromSummary();
   renderSummary();
   showTab('home');
+  rmaTab.load();
 }
 
 function renderMode() {
@@ -224,7 +226,7 @@ function renderMode() {
 }
 
 // ======================= tabs =======================
-const TITLES = { home: 'Home', ship: 'New shipment', pack: 'Packing calculator', drafts: 'Drafts', devices: 'Device list', customers: 'Customers', quotes: 'Saved quotes', history: 'Shipment history', settings: 'Settings' };
+const TITLES = { home: 'Home', ship: 'New shipment', pack: 'Packing calculator', drafts: 'Drafts', devices: 'Device list', rma: 'RMAs', customers: 'Customers', quotes: 'Saved quotes', history: 'Shipment history', settings: 'Settings' };
 $$('.nav button').forEach((b) => b.addEventListener('click', () => {
   // After a label is bought, "New shipment" starts a clean page (like the Home tile).
   if (b.dataset.tab === 'ship' && ship.finished) resetShip();
@@ -249,6 +251,7 @@ function showTab(name) {
   if (name === 'drafts') loadDrafts();
   if (name === 'customers') loadCustomers();
   if (name === 'history') loadHistory();
+  if (name === 'rma') rmaTab.load();
   if (name === 'devices') { devicesTab.prefill(); setTimeout(() => devicesTab.focus(), 0); }
   if (name === 'settings') renderSettings();
   window.scrollTo(0, 0);
@@ -1040,6 +1043,7 @@ async function loadHistory() {
         }) }, 'Track'),
         el('button', { onclick: () => reship(s) }, 'Reship'),
         s.kind === 'outbound' ? el('button', { onclick: () => startReturnFor(s) }, 'Return label') : null,
+        el('button', { onclick: async () => { showTab('rma'); await rmaTab.startFrom(s); } }, 'Start RMA'),
         el('button', { class: 'danger', onclick: (e) => busy(e.target, async () => {
           if (!confirm('Void this label and request a refund? Only do this if it has not been used.')) return;
           await api('POST', `/api/shipments/${s.id}/void`);
@@ -1286,6 +1290,34 @@ async function renderUsers() {
 }
 
 // ======================= boot =======================
+// ======================= RMAs (own module: /rma.js) =======================
+// Opens New shipment / Return label filled in for an RMA; the RMA # becomes the
+// Order #, which links the label back to the RMA.
+async function startShipment({ kind, address, orderNumber, items }) {
+  await saveDraftNow().catch(() => {});
+  resetShip();
+  ship.kind = kind;
+  setSegment($('#kindSeg'), 'kind', kind);
+  renderRecipientTitle(); renderFromSummary();
+  fillRecipient(Object.fromEntries(ADDRESS_FIELDS.map((f) => [f, address?.[f] || ''])));
+  $('#orderNumber').value = orderNumber || '';
+  ship.items = items?.length ? items.map((i) => ({ device: i.device, quantity: i.quantity })) : [{ device: '', quantity: '' }];
+  renderItems();
+  renderSummary();
+  showTab('ship');
+  itemsChanged();
+  scheduleDraftSave();
+}
+const rmaTab = initRma({ $, el, clear, msg, busy, api, toast, fmtDate }, {
+  devices: () => (cfg?.catalog?.devices || []).map((d) => d.code),
+  isAdmin: () => cfg?.user?.role === 'admin',
+  customerPicker: (root, cb) => customerPicker(root, cb),
+  pickToAddress: (c) => pickToAddress(c),
+  startShipment,
+  trackLine,
+  onCount: (n) => { const c = $('#rmaCount'); c.textContent = n; c.classList.toggle('hidden', !n); },
+});
+
 start().catch((e) => { console.error(e); showLogin(); });
 
 // ======================= SUMMARY (ship screen) =======================

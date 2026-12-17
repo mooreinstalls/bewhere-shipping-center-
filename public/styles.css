@@ -497,3 +497,61 @@ details.devlist summary { cursor: pointer; font-size: 13px; color: var(--ink-2);
 
 /* Device list: Order # box wide enough for long portal order numbers */
 .wo-label input { min-width: 260px; font-variant-numeric: tabular-nums; }
+
+/* ---------- RMAs ---------- */
+.rma-strip { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 10px; margin-bottom: 6px; -webkit-overflow-scrolling: touch; }
+.rma-chip { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 0; min-width: 104px; min-height: 64px; padding: 8px 14px; border-radius: 12px; background: var(--panel); text-align: left; }
+.rma-chip b { font-size: 24px; line-height: 1.1; }
+.rma-chip span { font-size: 12px; color: var(--muted); font-weight: 500; }
+.rma-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.rma-chip.active span { color: rgba(255, 255, 255, .85); }
+.rma-chip.titan:not(.active) b { color: var(--warn); }
+.rma-title { display: inline-flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.rma-title strong { font-variant-numeric: tabular-nums; }
+.rma-late { color: var(--bad); font-weight: 600; }
+.rma-serials { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* step bar */
+.rma-steps { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 6px 0 4px; padding: 0; counter-reset: st; }
+.rma-steps li { display: flex; }
+.rma-steps li > span, .rma-steps li > button, .rma-steps li { font-size: 12px; }
+.rma-steps li { align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border-radius: 99px; background: #f1f3f7; color: var(--muted); }
+.rma-steps li::before { counter-increment: st; content: counter(st); display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 99px; background: #fff; font-size: 10px; font-weight: 700; }
+.rma-steps li.done { background: var(--ok-soft); color: var(--ok); }
+.rma-steps li.done::before { content: "✓"; background: var(--ok); color: #fff; }
+.rma-steps li.now { background: var(--accent); color: #fff; font-weight: 600; }
+.rma-steps li.now::before { color: var(--accent); }
+.rma-steps li.titan.now { background: var(--warn); }
+.rma-steps li.titan.now::before { color: var(--warn); }
+.rma-steps small { opacity: .85; font-weight: 400; margin-left: 4px; }
+.rma-steps button { all: unset; cursor: pointer; display: inline-flex; align-items: baseline; }
+.rma-steps button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 4px; }
+.rma-editor .rma-steps { margin: 0 0 6px; }
+.rma-editor .rma-steps li { font-size: 13px; padding: 6px 12px 6px 8px; }
+
+/* scanning devices */
+.rma-scanrow { display: grid; grid-template-columns: minmax(130px, 200px) minmax(0, 1fr); gap: 10px; }
+.rma-scanrow > * { margin: 0; }
+.rma-scan { font-size: 18px; min-height: 48px; font-variant-numeric: tabular-nums; letter-spacing: .02em; border: 2px solid var(--accent); }
+.rma-count { margin: 8px 0 2px; }
+.rma-item { display: grid; grid-template-columns: 26px minmax(0, 1.2fr) minmax(0, .8fr) minmax(0, 1fr) minmax(0, 1.6fr) 40px; gap: 8px; align-items: end; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.rma-item label { margin: 0; }
+.rma-n { align-self: center; padding-top: 18px; color: var(--muted); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+.rma-addr, .rma-titan, .rma-log { margin: 8px 0; }
+.rma-addr summary, .rma-titan summary, .rma-log summary { cursor: pointer; font-size: 13px; color: var(--ink-2); font-weight: 600; margin: 6px 0 10px; }
+.rma-log ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); }
+@media (max-width: 900px) {
+  .rma-item { grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr) 40px; }
+  .rma-item > label:nth-of-type(3), .rma-item > .rma-finding { grid-column: 2 / 4; }
+  .rma-item .x { grid-row: 1; grid-column: 4; }
+}
+@media (max-width: 760px) {
+  .rma-scanrow { grid-template-columns: 1fr; }
+  .rma-chip { min-width: 92px; }
+}
+@media (max-width: 600px) {
+  .rma-item > label:nth-of-type(1) { grid-column: 2 / 4; }
+  .rma-item > label:nth-of-type(2) { grid-column: 2; }
+  .rma-item > label:nth-of-type(3) { grid-column: 3; }
+  .rma-item > .rma-finding { grid-column: 2 / 4; }
+}

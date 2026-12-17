@@ -27,6 +27,7 @@
     <symbol id="i-return" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5 M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M21 21l-4.3-4.3"/></symbol>
     <symbol id="i-chip" viewBox="0 0 24 24"><path d="M7 7h10v10H7z M10 10h4v4h-4z M9 3v4 M15 3v4 M9 17v4 M15 17v4 M3 9h4 M3 15h4 M17 9h4 M17 15h4"/></symbol>
+    <symbol id="i-rma" viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v8l-8 4-8-4z M4 8l8 4 8-4 M12 12v8 M15.5 14.5l1.5 1.5 3-3"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4 M7 9l5-5 5 5 M4 16v4h16v-4"/></symbol>
   </svg>
 
@@ -72,6 +73,7 @@
         <button data-tab="quotes"><svg class="ico"><use href="#i-quote"/></svg><span>Quotes</span><em id="quoteCount" class="count hidden"></em></button>
         <button data-tab="customers"><svg class="ico"><use href="#i-users"/></svg><span>Customers</span></button>
         <button data-tab="devices" class="desk-only"><svg class="ico"><use href="#i-chip"/></svg><span>Device list</span></button>
+        <button data-tab="rma"><svg class="ico"><use href="#i-rma"/></svg><span>RMAs</span><em id="rmaCount" class="count hidden"></em></button>
         <button data-tab="history"><svg class="ico"><use href="#i-history"/></svg><span>History</span></button>
         <button data-tab="settings"><svg class="ico"><use href="#i-settings"/></svg><span>Settings</span></button>
       </nav>
@@ -294,6 +296,9 @@
         <section id="tab-quotes" class="tab hidden">
           <div class="card"><div id="quotesList"></div></div>
         </section>
+
+        <!-- ============ RMAs (built by /rma.js) ============ -->
+        <section id="tab-rma" class="tab hidden"></section>
 
         <!-- ============ HISTORY ============ -->
         <section id="tab-customers" class="tab hidden">

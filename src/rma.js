@@ -1,0 +1,220 @@
+// RMA module: track devices customers send back (return merchandise
+// authorizations) from request to close. Mounted at /api (behind sign-in) by
+// server.js. Return labels and replacement shipments are linked to an RMA by
+// using the RMA # as the shipment's Order #, so their tracking shows here
+// without a separate link table.
+import express from 'express';
+import { db, rowToShipment } from './db.js';
+import { requireAdmin } from './auth.js';
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS rmas (
+  id INTEGER PRIMARY KEY,
+  rma_number TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  created_by TEXT, updated_by TEXT,
+  opened_on TEXT NOT NULL,          -- YYYY-MM-DD
+  closed_on TEXT,                   -- YYYY-MM-DD, set when the RMA reaches "closed"
+  stage TEXT NOT NULL DEFAULT 'received',
+  stage_at TEXT NOT NULL DEFAULT '{}', -- {stage: ms} first time each step was reached
+  customer TEXT NOT NULL DEFAULT '{}', -- address fields, same shape as a shipment recipient
+  order_number TEXT,                -- the customer's original order, if known
+  items TEXT NOT NULL DEFAULT '[]', -- one per device: [{serial, device, result, finding}]
+  reason TEXT,                      -- what the customer reported
+  resolution TEXT,                  -- outcome agreed with BeWhere support
+  inbound_tracking TEXT,            -- typed by hand when the customer used their own label
+  titan_notes TEXT,                 -- only when Titan was brought in
+  notes TEXT,
+  log TEXT NOT NULL DEFAULT '[]'    -- [{t, by, m}]
+);
+CREATE INDEX IF NOT EXISTS idx_rma_stage ON rmas(stage, opened_on);
+`);
+
+// Workflow: device comes back from a BeWhere customer → inspected → result sent
+// to BeWhere support → (Titan brought in only when more help is needed) → closed.
+export const STAGES = ['expected', 'received', 'inspecting', 'reported', 'titan', 'closed'];
+export const STAGE_NAMES = {
+  expected: 'Expected', received: 'Received', inspecting: 'Inspecting',
+  reported: 'Sent to BeWhere support', titan: 'With Titan', closed: 'Closed',
+};
+export const RESULTS = ['', 'No fault found', 'Faulty', 'Physical damage', 'Battery issue', 'Needs more help'];
+const ADDRESS_FIELDS = ['name', 'company', 'street1', 'street2', 'city', 'state', 'zip', 'country', 'phone', 'email'];
+const JSON_COLS = ['customer', 'items', 'log', 'stage_at'];
+
+export const rmaRouter = express.Router();
+const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
+const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
+  const status = e.status && e.status >= 400 && e.status < 600 ? e.status : 500;
+  if (status >= 500) console.error(e);
+  res.status(status).json({ error: e.message || 'Server error' });
+});
+
+const str = (v, max = 500) => String(v ?? '').trim().slice(0, max);
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+function rowToRma(row) {
+  if (!row) return null;
+  const out = { ...row };
+  for (const c of JSON_COLS) out[c] = JSON.parse(out[c] || (['customer', 'stage_at'].includes(c) ? '{}' : '[]'));
+  return out;
+}
+
+/** Next free number for this year: RMA-2026-0001, -0002, … */
+export function nextRmaNumber(year = new Date().getFullYear()) {
+  const rows = db.prepare('SELECT rma_number FROM rmas WHERE rma_number LIKE ?').all(`RMA-${year}-%`);
+  let n = 0;
+  for (const r of rows) { const m = /^RMA-\d{4}-(\d+)$/i.exec(r.rma_number); if (m) n = Math.max(n, Number(m[1])); }
+  return `RMA-${year}-${String(n + 1).padStart(4, '0')}`;
+}
+
+export function cleanRma(b) {
+  const customer = {};
+  for (const f of ADDRESS_FIELDS) customer[f] = str(b.customer?.[f], 200);
+  const seen = new Set();
+  const items = (Array.isArray(b.items) ? b.items : []).slice(0, 500)
+    .map((i) => ({ serial: str(i.serial, 80), device: str(i.device, 80), result: RESULTS.includes(i.result) ? i.result : '', finding: str(i.finding, 1000) }))
+    .filter((i) => i.serial || i.device || i.finding);
+  for (const i of items) {
+    if (!i.serial) continue;
+    const k = i.serial.toUpperCase();
+    if (seen.has(k)) throw bad(`Serial ${i.serial} is listed twice.`);
+    seen.add(k);
+  }
+  if (!customer.company && !customer.name && !items.length) throw bad('Enter the customer or scan at least one serial number.');
+  const stage = STAGES.includes(b.stage) ? b.stage : 'received';
+  const opened = /^\d{4}-\d{2}-\d{2}$/.test(b.opened_on || '') ? b.opened_on : today();
+  return {
+    rma_number: str(b.rma_number, 40),
+    opened_on: opened,
+    stage,
+    customer,
+    order_number: str(b.order_number, 80),
+    items,
+    reason: str(b.reason, 500),
+    resolution: str(b.resolution, 500),
+    inbound_tracking: str(b.inbound_tracking, 80),
+    titan_notes: str(b.titan_notes, 5000),
+    notes: str(b.notes, 5000),
+  };
+}
+
+export function getRma(id) { return rowToRma(db.prepare('SELECT * FROM rmas WHERE id=?').get(id)); }
+
+/** Labels made in the app for this RMA (Order # = RMA #). */
+function linkedShipments(rmaNumber) {
+  return db.prepare(`SELECT * FROM shipments WHERE order_number = ? COLLATE NOCASE AND status IN ('purchased','voided')
+    ORDER BY COALESCE(purchased_at, created_at)`).all(rmaNumber).map(rowToShipment)
+    .map((s) => ({
+      id: s.id, kind: s.kind, status: s.status, carrier: s.carrier, service: s.service,
+      tracking_number: s.tracking_number, tracking_url: s.tracking_url, tracking_status: s.tracking_status,
+      tracking_updated_at: s.tracking_updated_at, purchased_at: s.purchased_at, delivered_at: s.delivered_at,
+      test_mode: s.test_mode, delivery: s.delivery,
+    }));
+}
+const withLinks = (r) => (r ? { ...r, shipments: linkedShipments(r.rma_number) } : r);
+
+export function listRmas({ q = '', stage = '' } = {}) {
+  const where = [];
+  const args = [];
+  if (stage === 'open') where.push("stage <> 'closed'");
+  else if (STAGES.includes(stage)) { where.push('stage = ?'); args.push(stage); }
+  if (q) {
+    where.push('(rma_number LIKE ? OR order_number LIKE ? OR customer LIKE ? OR items LIKE ? OR inbound_tracking LIKE ? OR notes LIKE ? OR titan_notes LIKE ?)');
+    const like = `%${q}%`;
+    args.push(like, like, like, like, like, like, like);
+  }
+  return db.prepare(`SELECT * FROM rmas ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY (stage = 'closed'), opened_on DESC, id DESC LIMIT 500`).all(...args).map(rowToRma).map(withLinks);
+}
+
+export function rmaCounts() {
+  const counts = Object.fromEntries(STAGES.map((s) => [s, 0]));
+  for (const r of db.prepare('SELECT stage, COUNT(*) n FROM rmas GROUP BY stage').all()) counts[r.stage] = r.n;
+  return counts;
+}
+
+function save(id, data, user) {
+  const now = Date.now();
+  const who = user?.username || '';
+  const old = id ? getRma(id) : null;
+  if (id && !old) throw bad('RMA not found.', 404);
+  if (!data.rma_number) data.rma_number = old?.rma_number || nextRmaNumber();
+  const clash = db.prepare('SELECT id FROM rmas WHERE rma_number = ? COLLATE NOCASE').get(data.rma_number);
+  if (clash && clash.id !== id) throw bad(`${data.rma_number} is already used by another RMA.`, 409);
+
+  const log = old ? old.log : [];
+  if (!old) log.push({ t: now, by: who, m: `Opened as ${STAGE_NAMES[data.stage]}` });
+  else if (old.stage !== data.stage) log.push({ t: now, by: who, m: `${STAGE_NAMES[old.stage]} → ${STAGE_NAMES[data.stage]}` });
+  const stageAt = { ...(old?.stage_at || {}) };
+  if (!stageAt[data.stage]) stageAt[data.stage] = now;
+  // Skipped steps on the main path count as done now (e.g. Received when an RMA is
+  // created straight into Inspecting), so the step bar and CSV have their dates.
+  const MAIN = ['received', 'inspecting', 'reported'];
+  for (const s of MAIN.slice(0, Math.max(0, MAIN.indexOf(data.stage === 'titan' || data.stage === 'closed' ? 'reported' : data.stage)))) if (!stageAt[s]) stageAt[s] = now;
+  // Going back a step (a mistake, or more work needed) clears the later steps' dates.
+  const at = STAGES.indexOf(data.stage);
+  for (const s of STAGES.slice(at + 1)) delete stageAt[s];
+  let closed = old?.closed_on || null;
+  if (data.stage === 'closed' && old?.stage !== 'closed') closed = today();
+  if (data.stage !== 'closed') closed = null;
+
+  const row = { ...data, stage_at: stageAt, closed_on: closed, log: log.slice(-200), updated_at: now, updated_by: who };
+  const cols = Object.keys(row);
+  const vals = Object.values(row).map((v) => (v !== null && typeof v === 'object' ? JSON.stringify(v) : v));
+  if (old) {
+    db.prepare(`UPDATE rmas SET ${cols.map((c) => `${c}=?`).join(',')} WHERE id=?`).run(...vals, id);
+    return getRma(id);
+  }
+  const r = db.prepare(`INSERT INTO rmas(${[...cols, 'created_at', 'created_by'].join(',')}) VALUES(${[...cols, 1, 2].map(() => '?').join(',')})`)
+    .run(...vals, now, who);
+  return getRma(Number(r.lastInsertRowid));
+}
+
+// ---------- routes ----------
+rmaRouter.get('/rmas', wrap((req, res) => {
+  res.json({ rmas: listRmas({ q: str(req.query.q, 100), stage: str(req.query.stage, 20) }), counts: rmaCounts(), stages: STAGES, stage_names: STAGE_NAMES });
+}));
+rmaRouter.get('/rmas/next-number', wrap((_req, res) => res.json({ rma_number: nextRmaNumber() })));
+// One line per device, so the file can be sorted and filtered by serial or result.
+rmaRouter.get('/rmas.csv', wrap((_req, res) => {
+  const head = ['RMA #', 'Stage', 'Opened', 'Received', 'Sent to support', 'Titan', 'Closed', 'Company', 'Contact', 'Original order #',
+    'Customer reported', 'Serial', 'Device', 'Result', 'Finding', 'Outcome', 'Return tracking', 'Titan notes', 'Notes'];
+  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const day = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
+  const lines = [head.map(q).join(',')];
+  for (const r of db.prepare('SELECT * FROM rmas ORDER BY id').all().map(rowToRma)) {
+    const links = linkedShipments(r.rma_number).filter((s) => s.status === 'purchased' && s.kind === 'return');
+    const inbound = [r.inbound_tracking, ...links.map((s) => s.tracking_number)].filter(Boolean).join(' ');
+    const a = r.stage_at || {};
+    for (const i of r.items.length ? r.items : [{}]) {
+      lines.push([r.rma_number, STAGE_NAMES[r.stage], r.opened_on, day(a.received), day(a.reported), day(a.titan), r.closed_on,
+        r.customer.company, r.customer.name, r.order_number, r.reason, i.serial, i.device, i.result, i.finding,
+        r.resolution, inbound, r.titan_notes, r.notes].map(q).join(','));
+    }
+  }
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="rmas-${today()}.csv"`);
+  res.send('\uFEFF' + lines.join('\r\n'));
+}));
+rmaRouter.get('/rmas/:id', wrap((req, res) => {
+  const r = withLinks(getRma(Number(req.params.id)));
+  if (!r) throw bad('RMA not found.', 404);
+  res.json(r);
+}));
+rmaRouter.post('/rmas', wrap((req, res) => res.json(withLinks(save(null, cleanRma(req.body || {}), req.user)))));
+rmaRouter.put('/rmas/:id', wrap((req, res) => res.json(withLinks(save(Number(req.params.id), cleanRma(req.body || {}), req.user)))));
+// Move to another stage without sending the whole RMA (the "Next stage" button).
+rmaRouter.post('/rmas/:id/stage', wrap((req, res) => {
+  const r = getRma(Number(req.params.id));
+  if (!r) throw bad('RMA not found.', 404);
+  if (!STAGES.includes(req.body?.stage)) throw bad('Unknown stage.');
+  res.json(withLinks(save(r.id, cleanRma({ ...r, stage: req.body.stage }), req.user)));
+}));
+// Only admins delete, so a mis-tap by staff can't lose a return's history.
+rmaRouter.delete('/rmas/:id', requireAdmin, wrap((req, res) => {
+  db.prepare('DELETE FROM rmas WHERE id=?').run(Number(req.params.id));
+  res.json({ ok: true });
+}));

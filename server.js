@@ -18,6 +18,7 @@ import { parseLabeled, extractWithAI, finalize, aiAvailable, REQUIRED_ADDRESS_FI
 import { extractText, getDocumentProxy } from 'unpdf';
 import { isSheet, isOldXls, sheetToText } from './src/sheet.js';
 import { deviceListRouter, cleanDeviceList } from './src/devicelist.js';
+import { rmaRouter } from './src/rma.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -466,6 +467,7 @@ app.post('/api/extract', upload.array('files', 12), wrap(async (req, res) => {
 
 // ---------- device list (own module: src/devicelist.js) ----------
 app.use('/api', deviceListRouter);
+app.use('/api', rmaRouter);
 
 // ---------- packing ----------
 app.post('/api/pack', wrap((req, res) => {
