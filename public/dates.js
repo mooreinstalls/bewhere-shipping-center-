@@ -67,13 +67,21 @@ export const fmtDay = (d) => (d ? new Date(d).toLocaleDateString('en-US', { week
 
 /**
  * Where a bought label stands against its schedule:
- * delivered | delayed | problem | on_schedule | unknown (no date to compare).
+ * delivered | delayed | problem | on_schedule | waiting (label made, carrier hasn't scanned it yet)
+ * | unknown (no date to compare).
+ * The due date counts from the carrier's first scan, not from when the label was made,
+ * so a label made today and shipped tomorrow isn't "delayed". A delay cleared by hand
+ * (delay_cleared_at) counts as on schedule.
  */
 export function deliveryState(s, now = Date.now()) {
   if (s.status !== 'purchased') return null;
   const st = String(s.tracking_status || '').toUpperCase();
-  const expected = s.selected_rate?.expected_delivery || null;
+  const days = s.selected_rate?.estimated_days;
+  const expected = (s.shipped_at && days != null ? arrivalDate(days, s.shipped_at)?.getTime() : null)
+    || s.selected_rate?.expected_delivery || null;
   const eta = s.tracking_eta || null;
+  const scanned = !!s.shipped_at || !['', 'PRE_TRANSIT', 'UNKNOWN'].includes(st);
+  if (!scanned) return { state: 'waiting', expected: null, eta };
   if (st === 'DELIVERED') {
     const at = s.delivered_at || s.tracking_updated_at;
     return { state: 'delivered', expected, eta, late: !!(expected && at && at > endOfDay(expected)) };
@@ -81,6 +89,8 @@ export function deliveryState(s, now = Date.now()) {
   if (st === 'RETURNED' || st === 'FAILURE') return { state: 'problem', expected, eta };
   if (!expected) return { state: 'unknown', expected, eta };
   const due = endOfDay(expected);
-  if (now > due || (eta && eta > due)) return { state: 'delayed', expected, eta };
+  if (now > due || (eta && eta > due)) {
+    return s.delay_cleared_at ? { state: 'on_schedule', expected, eta, cleared: true } : { state: 'delayed', expected, eta };
+  }
   return { state: 'on_schedule', expected, eta };
 }

@@ -105,6 +105,10 @@ for (const sql of [
   'ALTER TABLE shipments ADD COLUMN purchased_at INTEGER',
   // Day the package will be handed to the carrier (YYYY-MM-DD); empty = today.
   'ALTER TABLE shipments ADD COLUMN ship_date TEXT',
+  // Carrier's first scan (pickup); the delivery due date counts from here.
+  'ALTER TABLE shipments ADD COLUMN shipped_at INTEGER',
+  // "Clear delay" pressed: stop showing this label as delayed.
+  'ALTER TABLE shipments ADD COLUMN delay_cleared_at INTEGER',
   // Customs declaration for shipments that cross a border (src/customs.js).
   'ALTER TABLE shipments ADD COLUMN customs TEXT',
   // Customs defaults per device, used to fill in the declaration.

@@ -94,6 +94,8 @@ app.post('/api/shippo/track-webhook/:token', (req, res) => {
         const ms = (v) => (v ? new Date(v).getTime() || null : null);
         const patch = { tracking_status: status, tracking_updated_at: Date.now() };
         if (d.eta) patch.tracking_eta = ms(d.eta);
+        const first = firstScan(d.tracking_history, status, d.tracking_status?.status_date);
+        if (first) patch.shipped_at = first;
         if (status === 'DELIVERED') patch.delivered_at = ms(d.tracking_status?.status_date) || Date.now();
         updateShipment(row.id, patch);
       }
@@ -103,6 +105,16 @@ app.post('/api/shippo/track-webhook/:token', (req, res) => {
 });
 
 app.use('/api', requireAuth);
+
+/** When the carrier first scanned the package (pickup), from its tracking events; null if not yet. */
+function firstScan(history, status, statusDate) {
+  const moving = (st) => ['TRANSIT', 'DELIVERED', 'RETURNED', 'FAILURE'].includes(String(st || '').toUpperCase());
+  const times = (Array.isArray(history) ? history : [])
+    .filter((h) => moving(h.status) && (h.date || h.status_date))
+    .map((h) => new Date(h.date || h.status_date).getTime()).filter(Number.isFinite);
+  if (times.length) return Math.min(...times);
+  return moving(status) && statusDate ? new Date(statusDate).getTime() || null : null;
+}
 
 // ---------- helpers ----------
 const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
@@ -720,6 +732,8 @@ async function refreshTracking(s) {
   const t = await shippo.getTracking(s.carrier, s.tracking_number);
   const ms = (v) => (v ? new Date(v).getTime() || null : null);
   const patch = { tracking_status: t.status, tracking_updated_at: Date.now(), tracking_eta: ms(t.eta) };
+  const first = firstScan(t.history, t.status, t.date);
+  if (first) patch.shipped_at = first;
   if (t.status === 'DELIVERED') patch.delivered_at = ms(t.date) || Date.now();
   return { shipment: updateShipment(s.id, patch), tracking: t };
 }
@@ -745,6 +759,13 @@ async function refreshOpenTracking() {
 }
 setInterval(() => refreshOpenTracking().catch(() => {}), 3600_000).unref();
 setTimeout(() => refreshOpenTracking().catch(() => {}), 60_000).unref();
+
+// "Clear delay": the package is fine (e.g. shipped a day after the label was made).
+app.post('/api/shipments/:id/clear-delay', wrap((req, res) => {
+  const s = getShipment(Number(req.params.id));
+  if (!s) throw Object.assign(new Error('Not found'), { status: 404 });
+  res.json(updateShipment(s.id, { delay_cleared_at: req.body?.undo ? null : Date.now() }));
+}));
 
 app.post('/api/shipments/:id/track', wrap(async (req, res) => {
   const s = getShipment(Number(req.params.id));

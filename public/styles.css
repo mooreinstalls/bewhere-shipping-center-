@@ -592,3 +592,4 @@ details.devlist summary { cursor: pointer; font-size: 13px; color: var(--ink-2);
 .rma-email details summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--accent); margin: 8px 0; }
 .rma-email textarea { font-family: inherit; font-size: 14px; }
 .rma-ask { color: var(--ink-2); }
+.dstate.wait { background: #f1f0f5; color: #6b6880; }

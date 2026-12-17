@@ -747,7 +747,8 @@ function deliveryBadge(s) {
   const eta = d.eta && d.eta !== d.expected ? fmtDay(d.eta) : '';
   switch (d.state) {
     case 'delayed': return el('span', { class: 'dstate delayed' }, `Delayed in transit${exp ? ' · was due ' + exp : ''}${eta ? ' · now ' + eta : ''}`);
-    case 'on_schedule': return el('span', { class: 'dstate ok' }, `On schedule · arrives ${eta || exp}`);
+    case 'on_schedule': return el('span', { class: 'dstate ok' }, d.cleared ? `Delay cleared · was due ${exp}` : `On schedule · arrives ${eta || exp}`);
+    case 'waiting': return el('span', { class: 'dstate wait' }, 'Label made · not picked up yet');
     case 'delivered': return el('span', { class: `dstate ${d.late ? 'late' : 'done'}` }, d.late ? 'Delivered late' : 'Delivered');
     case 'problem': return el('span', { class: 'dstate delayed' }, `${s.tracking_status === 'RETURNED' ? 'Returned to sender' : 'Delivery problem'}`);
     default: return null;
@@ -1068,6 +1069,12 @@ $('#transitFilter').addEventListener('click', () => { historyFilter = historyFil
 // On the way = bought, not delivered/returned, not delayed (delayed has its own count).
 const isDelayed = (s) => s.status === 'purchased' && ['delayed', 'problem'].includes(s.delivery?.state);
 const isInTransit = (s) => s.status === 'purchased' && ['on_schedule', 'unknown'].includes(s.delivery?.state);
+/** "Clear delay" button for a delayed label (not for returned / failed ones). */
+function clearDelayBtn(s, after) {
+  if (s.delivery?.state !== 'delayed') return null;
+  return el('button', { title: 'The package is fine (e.g. it shipped a day after the label was made). Stop showing it as delayed.',
+    onclick: (e) => busy(e.target, async () => { await api('POST', `/api/shipments/${s.id}/clear-delay`); toast('Delay cleared'); after(); }) }, 'Clear delay');
+}
 function openHistory(filter) { historyFilter = filter; $('#historySearch').value = ''; showTab('history'); }
 $('#historySearch').addEventListener('input', () => { clearTimeout(historyTimer); historyTimer = setTimeout(loadHistory, 300); });
 async function loadHistory() {
@@ -1110,6 +1117,7 @@ function historyItem(s, reload) {
           trackSpan.textContent = trackLine(r.tracking.status, Date.now());
           clear(trackOut).append(`${r.tracking.details || trackWords(r.tracking.status)}${r.tracking.eta ? ' · ETA ' + new Date(r.tracking.eta).toLocaleDateString() : ''}`);
         }) }, 'Track'),
+        clearDelayBtn(s, reload),
         el('button', { onclick: () => reship(s) }, 'Reship'),
         s.kind === 'outbound' ? el('button', { onclick: () => startReturnFor(s) }, 'Return label') : null,
         el('button', { onclick: async () => { showTab('rma'); await rmaTab.startFrom(s); } }, 'Start RMA'),
@@ -1455,7 +1463,8 @@ async function loadHome() {
     lbox.append(el('div', { class: 'list-item' },
       el('div', { class: 'top' }, whoEls(s, 'Return · '), el('span', { class: 'muted small' }, fmtDate(s.purchased_at || s.created_at))),
       deliveryBadge(s),
-      el('div', { class: 'muted small' }, `${s.carrier || ''} ${s.service || ''} · `, s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number || '')));
+      el('div', { class: 'muted small' }, `${s.carrier || ''} ${s.service || ''} · `, s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number || ''),
+      el('div', { class: 'row wrap' }, clearDelayBtn(s, loadHome))));
   }
   const drafts = await refreshDraftCount();
   const dbox = clear($('#homeDrafts'));
