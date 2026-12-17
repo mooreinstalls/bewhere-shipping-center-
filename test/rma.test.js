@@ -18,6 +18,16 @@ Thanks.`, NOW);
   assert.deepEqual(r.tracking, ['879801292560']);
   assert.equal(r.arrived, '2026-12-11'); // the Friday before
   assert.match(r.request, /repairable/);
+  assert.equal(r.caseNumber, ''); // no number in the email: none is made up
+});
+
+test('picks up the RMA / case number when the email gives one', () => {
+  assert.equal(parseRmaEmail('Case #00123456: device BSPAC41253129333167 arrived today.', NOW).caseNumber, '00123456');
+  assert.equal(parseRmaEmail('RMA number: bw-2041. Serial BSPAC41253129333167', NOW).caseNumber, 'BW-2041');
+  const r = parseRmaEmail('RMA 55821 - device BSPAC41253129333167 arrived on Monday', NOW);
+  assert.equal(r.caseNumber, '55821');
+  assert.deepEqual(r.serials, ['BSPAC41253129333167']);
+  assert.equal(parseRmaEmail('In case you need it, the unit is BSPAC41253129333167', NOW).caseNumber, '');
 });
 
 test('several devices, IMEIs, UPS tracking, dated arrival', () => {

@@ -38,16 +38,30 @@ for (const sql of [
   'ALTER TABLE rmas ADD COLUMN batch TEXT',
   // What BeWhere asked for (their email, pasted), e.g. "is it repairable or damaged?"
   'ALTER TABLE rmas ADD COLUMN request TEXT',
+  // Tags beside the steps: device not here yet, and Ivan helping.
+  'ALTER TABLE rmas ADD COLUMN awaiting INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE rmas ADD COLUMN ivan INTEGER NOT NULL DEFAULT 0',
 ]) {
   try { db.exec(sql); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
+}
+// Dec 2026: steps cut to Received → Inspected → Sent to BeWhere → Closed.
+// Older RMAs move over once: Expected becomes the "Not arrived yet" tag,
+// Inspecting is still Received (not done), With Ivan becomes the Ivan tag.
+for (const r of db.prepare("SELECT id, stage, stage_at FROM rmas WHERE stage IN ('expected','inspecting','ivan')").all()) {
+  const at = JSON.parse(r.stage_at || '{}');
+  let stage = r.stage; let awaiting = 0; let ivan = 0;
+  if (stage === 'expected') { stage = 'received'; awaiting = 1; delete at.received; }
+  else if (stage === 'inspecting') stage = 'received';
+  else if (stage === 'ivan') { stage = at.reported ? 'reported' : 'inspected'; ivan = 1; if (!at.inspected) at.inspected = at.ivan || Date.now(); }
+  delete at.expected; delete at.inspecting; delete at.ivan;
+  db.prepare('UPDATE rmas SET stage=?, stage_at=?, awaiting=MAX(awaiting,?), ivan=MAX(ivan,?) WHERE id=?').run(stage, JSON.stringify(at), awaiting, ivan, r.id);
 }
 
 // Workflow: device comes back from a BeWhere customer → inspected → result sent
 // to BeWhere support → (Ivan brought in only when more help is needed) → closed.
-export const STAGES = ['expected', 'received', 'inspecting', 'reported', 'ivan', 'closed'];
+export const STAGES = ['received', 'inspected', 'reported', 'closed'];
 export const STAGE_NAMES = {
-  expected: 'Expected', received: 'Received', inspecting: 'Inspecting',
-  reported: 'Sent to BeWhere support', ivan: 'With Ivan', closed: 'Closed',
+  received: 'Received', inspected: 'Inspected', reported: 'Sent to BeWhere', closed: 'Closed',
 };
 export const RESULTS = ['', 'Repairable - can go back to client', 'Damaged - not repairable', 'No fault found', 'Faulty', 'Physical damage', 'Battery issue', 'Needs more help'];
 export const PRIORITIES = ['urgent', 'normal', 'later'];
@@ -56,7 +70,7 @@ const JSON_COLS = ['customer', 'items', 'log', 'stage_at'];
 
 export const rmaRouter = express.Router();
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
-const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
+const wrap = (fn) => (req, res) => Promise.resolve().then(() => fn(req, res)).catch((e) => {
   const status = e.status && e.status >= 400 && e.status < 600 ? e.status : 500;
   if (status >= 500) console.error(e);
   res.status(status).json({ error: e.message || 'Server error' });
@@ -75,14 +89,6 @@ function rowToRma(row) {
   return out;
 }
 
-/** Next free number for this year: RMA-2026-0001, -0002, … */
-export function nextRmaNumber(year = new Date().getFullYear()) {
-  const rows = db.prepare('SELECT rma_number FROM rmas WHERE rma_number LIKE ?').all(`RMA-${year}-%`);
-  let n = 0;
-  for (const r of rows) { const m = /^RMA-\d{4}-(\d+)$/i.exec(r.rma_number); if (m) n = Math.max(n, Number(m[1])); }
-  return `RMA-${year}-${String(n + 1).padStart(4, '0')}`;
-}
-
 export function cleanRma(b) {
   const customer = {};
   for (const f of ADDRESS_FIELDS) customer[f] = str(b.customer?.[f], 200);
@@ -96,8 +102,9 @@ export function cleanRma(b) {
     if (seen.has(k)) throw bad(`Serial ${i.serial} is listed twice.`);
     seen.add(k);
   }
-  if (!customer.company && !customer.name && !items.length) throw bad('Enter the customer or scan at least one serial number.');
   const stage = STAGES.includes(b.stage) ? b.stage : 'received';
+  // Only the RMA / case number given by BeWhere or typed in: never made up here.
+  if (!str(b.rma_number, 40)) throw bad('Enter the RMA or case number.');
   const opened = /^\d{4}-\d{2}-\d{2}$/.test(b.opened_on || '') ? b.opened_on : today();
   return {
     rma_number: str(b.rma_number, 40),
@@ -113,6 +120,8 @@ export function cleanRma(b) {
     priority: PRIORITIES.includes(b.priority) ? b.priority : 'normal',
     batch: str(b.batch, 40).toUpperCase(),
     request: str(b.request, 10000),
+    awaiting: b.awaiting ? 1 : 0,
+    ivan: b.ivan ? 1 : 0,
     notes: str(b.notes, 5000),
   };
 }
@@ -138,6 +147,7 @@ export function listRmas({ q = '', stage = '', priority = '' } = {}) {
   if (PRIORITIES.includes(priority)) { where.push('priority = ?'); args.push(priority); }
   if (stage === 'open') where.push("stage <> 'closed'");
   else if (STAGES.includes(stage)) { where.push('stage = ?'); args.push(stage); }
+  else if (stage === 'awaiting' || stage === 'ivan') where.push(`${stage} = 1 AND stage <> 'closed'`);
   if (q) {
     where.push('(rma_number LIKE ? OR order_number LIKE ? OR customer LIKE ? OR items LIKE ? OR inbound_tracking LIKE ? OR notes LIKE ? OR ivan_notes LIKE ? OR batch LIKE ? OR request LIKE ?)');
     const like = `%${q}%`;
@@ -150,6 +160,8 @@ export function listRmas({ q = '', stage = '', priority = '' } = {}) {
 export function rmaCounts() {
   const counts = Object.fromEntries(STAGES.map((s) => [s, 0]));
   for (const r of db.prepare('SELECT stage, COUNT(*) n FROM rmas GROUP BY stage').all()) counts[r.stage] = r.n;
+  const tags = db.prepare("SELECT SUM(awaiting) a, SUM(ivan) i FROM rmas WHERE stage <> 'closed'").get();
+  counts.awaiting = tags.a || 0; counts.ivan = tags.i || 0;
   return counts;
 }
 
@@ -158,22 +170,28 @@ function save(id, data, user) {
   const who = user?.username || '';
   const old = id ? getRma(id) : null;
   if (id && !old) throw bad('RMA not found.', 404);
-  if (!data.rma_number) data.rma_number = old?.rma_number || nextRmaNumber();
   const clash = db.prepare('SELECT id FROM rmas WHERE rma_number = ? COLLATE NOCASE').get(data.rma_number);
   if (clash && clash.id !== id) throw bad(`${data.rma_number} is already used by another RMA.`, 409);
 
   const log = old ? old.log : [];
   if (!old) log.push({ t: now, by: who, m: `Opened as ${STAGE_NAMES[data.stage]}` });
   else if (old.stage !== data.stage) log.push({ t: now, by: who, m: `${STAGE_NAMES[old.stage]} → ${STAGE_NAMES[data.stage]}` });
+  // Moving past Received means the device is here.
+  if (data.stage !== 'received') data.awaiting = 0;
+  if (old && old.awaiting && !data.awaiting) log.push({ t: now, by: who, m: 'Device arrived' });
+  if (old && !old.awaiting && data.awaiting) log.push({ t: now, by: who, m: 'Marked not arrived yet' });
+  if (old && !old.ivan && data.ivan) log.push({ t: now, by: who, m: 'Ivan brought in' });
+  if (old && old.ivan && !data.ivan) log.push({ t: now, by: who, m: 'Ivan no longer needed' });
   const stageAt = { ...(old?.stage_at || {}) };
   if (!stageAt[data.stage]) stageAt[data.stage] = now;
   // Skipped steps on the main path count as done now (e.g. Received when an RMA is
-  // created straight into Inspecting), so the step bar and CSV have their dates.
-  const MAIN = ['received', 'inspecting', 'reported'];
-  for (const s of MAIN.slice(0, Math.max(0, MAIN.indexOf(data.stage === 'ivan' || data.stage === 'closed' ? 'reported' : data.stage)))) if (!stageAt[s]) stageAt[s] = now;
+  // created straight into Inspected), so the step bar and CSV have their dates.
+  for (const s of STAGES.slice(0, Math.max(0, STAGES.indexOf(data.stage === 'closed' ? 'reported' : data.stage)))) if (!stageAt[s]) stageAt[s] = now;
   // Going back a step (a mistake, or more work needed) clears the later steps' dates.
   const at = STAGES.indexOf(data.stage);
   for (const s of STAGES.slice(at + 1)) delete stageAt[s];
+  // Not arrived yet: no Received date until it is here.
+  if (data.awaiting) delete stageAt.received;
   // A new RMA for a device that arrived earlier (date from BeWhere's email or typed
   // as Opened): Received is that day, not the day it was entered.
   if (!old && stageAt.received && data.opened_on < today()) {
@@ -200,10 +218,9 @@ function save(id, data, user) {
 rmaRouter.get('/rmas', wrap((req, res) => {
   res.json({ rmas: listRmas({ q: str(req.query.q, 100), stage: str(req.query.stage, 20), priority: str(req.query.priority, 10) }), counts: rmaCounts(), stages: STAGES, stage_names: STAGE_NAMES });
 }));
-rmaRouter.get('/rmas/next-number', wrap((_req, res) => res.json({ rma_number: nextRmaNumber() })));
 // One line per device, so the file can be sorted and filtered by serial or result.
 rmaRouter.get('/rmas.csv', wrap((_req, res) => {
-  const head = ['RMA #', 'Priority', 'Batch', 'Stage', 'Opened', 'Received', 'Sent to support', 'Ivan', 'Closed', 'Company', 'Contact', 'Original order #',
+  const head = ['RMA #', 'Priority', 'Batch', 'Stage', 'Not arrived yet', 'Ivan helping', 'Opened', 'Received', 'Inspected', 'Sent to BeWhere', 'Closed', 'Company', 'Contact', 'Original order #',
     'Customer reported', 'Serial', 'Device', 'Result', 'Finding', 'Outcome', 'Return tracking', 'Ivan notes', 'Notes'];
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const day = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
@@ -213,7 +230,7 @@ rmaRouter.get('/rmas.csv', wrap((_req, res) => {
     const inbound = [r.inbound_tracking, ...links.map((s) => s.tracking_number)].filter(Boolean).join(' ');
     const a = r.stage_at || {};
     for (const i of r.items.length ? r.items : [{}]) {
-      lines.push([r.rma_number, r.priority, r.batch, STAGE_NAMES[r.stage], r.opened_on, day(a.received), day(a.reported), day(a.ivan), r.closed_on,
+      lines.push([r.rma_number, r.priority, r.batch, STAGE_NAMES[r.stage], r.awaiting ? 'yes' : '', r.ivan ? 'yes' : '', r.opened_on, day(a.received), day(a.inspected), day(a.reported), r.closed_on,
         r.customer.company, r.customer.name, r.order_number, r.reason, i.serial, i.device, i.result, i.finding,
         r.resolution, inbound, r.ivan_notes, r.notes].map(q).join(','));
     }
@@ -295,6 +312,19 @@ rmaRouter.post('/rmas/:id/stage', wrap((req, res) => {
   if (!STAGES.includes(req.body?.stage)) throw bad('Unknown stage.');
   res.json(withLinks(save(r.id, cleanRma({ ...r, stage: req.body.stage }), req.user)));
 }));
+// Switch a tag on or off: { awaiting: bool } (device not here yet) or { ivan: bool }.
+rmaRouter.post('/rmas/:id/tag', wrap((req, res) => {
+  const r = getRma(Number(req.params.id));
+  if (!r) throw bad('RMA not found.', 404);
+  const b = req.body || {};
+  const patch = {};
+  if ('awaiting' in b) patch.awaiting = !!b.awaiting;
+  if ('ivan' in b) patch.ivan = !!b.ivan;
+  // Arrived: back on Received with today's date.
+  const stage = patch.awaiting === false ? 'received' : r.stage;
+  res.json(withLinks(save(r.id, cleanRma({ ...r, ...patch, stage }), req.user)));
+}));
+
 // Only admins delete, so a mis-tap by staff can't lose a return's history.
 rmaRouter.delete('/rmas/:id', requireAdmin, wrap((req, res) => {
   db.prepare('DELETE FROM rmas WHERE id=?').run(Number(req.params.id));

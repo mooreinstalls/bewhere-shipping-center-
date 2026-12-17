@@ -524,8 +524,12 @@ details.devlist summary { cursor: pointer; font-size: 13px; color: var(--ink-2);
 .rma-steps li.done::before { content: "✓"; background: var(--ok); color: #fff; }
 .rma-steps li.now { background: var(--accent); color: #fff; font-weight: 600; }
 .rma-steps li.now::before { color: var(--accent); }
-.rma-steps li.ivan.now { background: var(--warn); }
-.rma-steps li.ivan.now::before { color: var(--warn); }
+.rma-steps li.wait { background: var(--warn-soft, #fff4e0); color: var(--warn); font-weight: 600; }
+.rma-chip.tag { border-style: dashed; }
+.rma-tags { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 4px 0 8px; }
+.rma-tags .check { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.rma-num input { font-size: 18px; font-weight: 700; letter-spacing: .02em; }
+.rma-num input.missing { border-color: var(--bad); background: var(--bad-soft); }
 .rma-steps small { opacity: .85; font-weight: 400; margin-left: 4px; }
 .rma-steps button { all: unset; cursor: pointer; display: inline-flex; align-items: baseline; }
 .rma-steps button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 4px; }
@@ -581,6 +585,8 @@ details.devlist summary { cursor: pointer; font-size: 13px; color: var(--ink-2);
 /* RMAs: priority, batch, picking several */
 .rma-tag { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 99px; background: #f1f3f7; color: var(--ink-2); white-space: nowrap; }
 .rma-tag.urgent { background: var(--bad-soft); color: var(--bad); }
+.rma-tag.wait { background: #fff4e0; color: var(--warn); }
+.rma-tag.ivan { background: #efe9ff; color: #5b3fc4; }
 .rma-tag.later { background: #f1f3f7; color: var(--muted); font-weight: 600; }
 .rma-tag.batch { background: var(--accent-soft); color: var(--accent); font-variant-numeric: tabular-nums; }
 .list-item.rma-urgent { box-shadow: inset 3px 0 0 var(--bad); padding-left: 12px; }

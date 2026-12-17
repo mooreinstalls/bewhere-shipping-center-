@@ -117,7 +117,7 @@ function firstScan(history, status, statusDate) {
 }
 
 // ---------- helpers ----------
-const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
+const wrap = (fn) => (req, res) => Promise.resolve().then(() => fn(req, res)).catch((e) => {
   const status = e.status && e.status >= 400 && e.status < 600 ? e.status : 500;
   if (status >= 500) console.error(e);
   res.status(status).json({ error: e.message || 'Server error' });
