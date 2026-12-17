@@ -51,3 +51,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-16 | 10:33 AM | Home totals fixed: labels today / last 7 days / postage this month now count by when the label was bought (not when the quote was made), over all records instead of only the newest 100. Existing labels back-filled from their purchase time. |
 | 2026-12-17 | 12:06 AM | Rates: ship date picker (today up to 14 days ahead; rates, arrival dates and the label use that day; changing it re-quotes) and Sort: Cheapest / Quickest delivery (remembered). |
 | 2026-12-17 | — | New RMAs tab (own module): steps Received → Inspecting → Sent to BeWhere support → With Titan (optional) → Closed with dates; scan serials (one or many); result per device; Copy report for support; return label / ship to customer from an RMA; Start RMA from History; CSV export |
+| 2026-12-17 | — | RMAs: Print issue label (4×6 PDF listing each device's serial, result and finding, to put in the box), or one label per device |

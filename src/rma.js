@@ -6,6 +6,7 @@
 import express from 'express';
 import { db, rowToShipment } from './db.js';
 import { requireAdmin } from './auth.js';
+import { rmaIssueLabel } from './rmalabel.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS rmas (
@@ -203,6 +204,18 @@ rmaRouter.get('/rmas/:id', wrap((req, res) => {
   const r = withLinks(getRma(Number(req.params.id)));
   if (!r) throw bad('RMA not found.', 404);
   res.json(r);
+}));
+// 4×6 issue label for the thermal printer: ?per=device gives one label per device.
+rmaRouter.get('/rmas/:id/issue-label', wrap(async (req, res) => {
+  const r = getRma(Number(req.params.id));
+  if (!r) throw bad('RMA not found.', 404);
+  const perDevice = req.query.per === 'device';
+  const body = await rmaIssueLabel(r, { perDevice });
+  const name = `${r.rma_number.replace(/[\\/:*?"<>|]/g, '')} - issues${perDevice ? ' per device' : ''}.pdf`;
+  if (req.query.view) res.set('Content-Disposition', `inline; filename="${name}"`);
+  else res.attachment(name);
+  res.removeHeader('Content-Security-Policy'); // a PDF, not a page: let the browser's PDF viewer run
+  res.type('application/pdf').set('Cache-Control', 'private, no-store').send(body);
 }));
 rmaRouter.post('/rmas', wrap((req, res) => res.json(withLinks(save(null, cleanRma(req.body || {}), req.user)))));
 rmaRouter.put('/rmas/:id', wrap((req, res) => res.json(withLinks(save(Number(req.params.id), cleanRma(req.body || {}), req.user)))));

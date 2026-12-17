@@ -159,6 +159,7 @@ export function initRma(h, hooks) {
         ['inspecting', 'reported'].includes(r.stage) ? el('button', { onclick: (e) => busy(e.target, () => move(r, 'titan')) }, 'Get Titan involved') : null,
         el('button', { onclick: () => openEditor(r) }, 'Open'),
         r.items.length && r.stage !== 'expected' ? el('button', { onclick: (e) => copyReport(r, e.target) }, 'Copy report for support') : null,
+        r.items.length ? el('a', { class: 'button', href: `/api/rmas/${r.id}/issue-label?view=1`, target: '_blank', rel: 'noopener' }, 'Print issue label') : null,
         r.stage === 'expected' ? el('button', { onclick: () => returnLabel(r) }, 'Return label') : null));
   }
 
@@ -331,6 +332,8 @@ export function initRma(h, hooks) {
         el('button', { class: 'btn primary', onclick: (e) => busy(e.target, () => save(false)) }, 'Save'),
         el('button', { class: 'btn', onclick: (e) => busy(e.target, () => save(true)) }, 'Save & next step'),
         el('button', { class: 'btn', onclick: (e) => copyReport(current(), e.target) }, 'Copy report for support'),
+        el('button', { class: 'btn', onclick: (e) => printLabel(e.target, false) }, 'Save & print issue label'),
+        el('button', { class: 'btn', onclick: (e) => printLabel(e.target, true) }, 'Print one label per device'),
         !isNew ? el('button', { class: 'btn', onclick: () => returnLabel(current()) }, 'Return label') : null,
         !isNew ? el('button', { class: 'btn', onclick: () => shipBack(current()) }, 'Ship to customer') : null,
         !isNew && hooks.isAdmin() ? el('button', { class: 'btn danger', onclick: (e) => busy(e.target, async () => {
@@ -358,14 +361,28 @@ export function initRma(h, hooks) {
       };
     }
 
-    async function save(advance) {
+    async function save(advance, { keepOpen = false } = {}) {
       clear(out);
       const body = readForm(advance ? NEXT[stage] || stage : stage);
       try {
         const saved = isNew ? await api('POST', '/api/rmas', body) : await api('PUT', `/api/rmas/${data.id}`, body);
         toast(`${saved.rma_number} saved · ${NAMES[saved.stage]}`);
+        if (keepOpen) { load(); return saved; }
         close(); load();
+        return saved;
       } catch (e) { out.append(msg('bad', e.message)); throw e; }
+    }
+
+    // Save first so the label shows what is on screen. The tab is opened during
+    // the click (Safari blocks tabs opened after waiting), then pointed at the PDF.
+    async function printLabel(btn, perDevice) {
+      const win = window.open('', '_blank');
+      try {
+        const saved = await busy(btn, () => save(false, { keepOpen: true }));
+        const url = `/api/rmas/${saved.id}/issue-label?view=1${perDevice ? '&per=device' : ''}`;
+        if (win) win.location = url; else window.location.href = url;
+        if (isNew) openEditor(saved);
+      } catch { win?.close(); }
     }
   }
   function close() { editor.classList.add('hidden'); clear(editor); }
