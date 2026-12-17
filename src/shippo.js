@@ -175,6 +175,8 @@ export async function rateShipment(o) {
     extra: {},
   };
   if (o.returnTo) body.address_return = toShippoAddress(o.returnTo);
+  // A later ship date: carriers quote (and date the label) for that day.
+  if (o.shipDate) body.shipment_date = new Date(`${o.shipDate}T12:00:00`).toISOString();
   if (o.reference) body.extra.reference_1 = String(o.reference).slice(0, 35);
   // Shippo: for return labels, keep from/to as for the outbound shipment;
   // Shippo/the carrier swaps them. Do not swap manually.

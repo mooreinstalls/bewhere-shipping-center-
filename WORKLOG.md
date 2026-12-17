@@ -49,3 +49,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-15 | 10:24 PM | Device list: removed the grey "e.g. 131" hint from the Order # box |
 | 2026-12-15 | 11:17 PM | Fix: old order stayed on New shipment after buying. Menu New shipment now clears it; typing or Read order on a finished page drops the old rates/label card and saves a new draft |
 | 2026-12-16 | 10:33 AM | Home totals fixed: labels today / last 7 days / postage this month now count by when the label was bought (not when the quote was made), over all records instead of only the newest 100. Existing labels back-filled from their purchase time. |
+| 2026-12-17 | 12:06 AM | Rates: ship date picker (today up to 14 days ahead; rates, arrival dates and the label use that day; changing it re-quotes) and Sort: Cheapest / Quickest delivery (remembered). |

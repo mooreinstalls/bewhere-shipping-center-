@@ -481,8 +481,27 @@ app.post('/api/validate-address', wrap(async (req, res) => {
 }));
 
 // ---------- quotes / shipments ----------
+/** Today in the server's time zone, as YYYY-MM-DD. */
+function todayKey(t = Date.now()) {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+/** A ship date from the browser: today up to 14 days ahead. Today (or empty) is stored as null. */
+function cleanShipDate(v) {
+  const t = String(v || '').trim();
+  if (!t) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(t) || Number.isNaN(Date.parse(`${t}T12:00:00`))) throw bad('Ship date is not a valid date.');
+  const today = todayKey();
+  if (t < today) throw bad('Ship date is in the past. Pick today or a later day.');
+  if (t > todayKey(Date.now() + 14 * 86400_000)) throw bad('Ship date can be at most 14 days ahead.');
+  return t === today ? null : t;
+}
+/** A stored ship date that has since passed means "today". */
+const liveShipDate = (s) => (s.ship_date && s.ship_date > todayKey() ? s.ship_date : null);
+
 async function rateInto(shipment) {
   const r = await shippo.rateShipment({
+    shipDate: liveShipDate(shipment),
     from: shipment.sender,
     to: shipment.recipient,
     returnTo: shipment.return_address,
@@ -491,7 +510,7 @@ async function rateInto(shipment) {
     isReturn: shipment.kind === 'return',
   });
   return updateShipment(shipment.id, {
-    shippo_shipment_id: r.shipment_id, rates: r.rates, rated_at: Date.now(),
+    shippo_shipment_id: r.shipment_id, rates: r.rates, rated_at: Date.now(), ship_date: liveShipDate(shipment),
     notes: r.messages.length ? r.messages.join('\n') : null,
     test_mode: shippo.isTestMode() ? 1 : 0,
   });
@@ -510,6 +529,7 @@ app.post('/api/rates', wrap(async (req, res) => {
     parcels: cleanParcels(b.parcels),
     items: cleanItems(b.items),
     device_list: cleanDeviceList(b.device_list),
+    ship_date: cleanShipDate(b.ship_date),
     test_mode: shippo.isTestMode() ? 1 : 0,
     created_by: req.user.username,
   });
@@ -528,6 +548,7 @@ app.post('/api/shipments/:id/rerate', wrap(async (req, res) => {
   const patch = {};
   if (req.body?.parcels) patch.parcels = cleanParcels(req.body.parcels);
   if (req.body?.recipient) patch.recipient = cleanAddress(req.body.recipient, { label: 'Recipient' });
+  if (req.body && 'ship_date' in req.body) patch.ship_date = cleanShipDate(req.body.ship_date);
   // Keep the ship-from chosen for this shipment (default, Douglassville or another address).
   if (s.kind === 'outbound') {
     const from = currentSaved(s.sender || addresses().from);
@@ -580,7 +601,7 @@ app.post('/api/shipments/:id/buy', wrap(async (req, res) => {
     status: 'purchased', purchased_at: Date.now(),
     selected_rate: {
       ...rate, label_urls: t.label_urls, tracking_numbers: t.tracking_numbers,
-      expected_delivery: arrivalDate(rate.estimated_days)?.getTime() ?? null,
+      expected_delivery: arrivalDate(rate.estimated_days, liveShipDate(s) ? new Date(`${liveShipDate(s)}T12:00:00`).getTime() : Date.now())?.getTime() ?? null,
     },
     shippo_transaction_id: t.transaction_id, carrier: rate.carrier, service: rate.service,
     amount: rate.amount, currency: rate.currency,
@@ -606,6 +627,7 @@ app.post('/api/shipments/:id/return', wrap(async (req, res) => {
     sender: physical, return_address: physical,
     parcels: req.body?.parcels ? cleanParcels(req.body.parcels) : orig.parcels,
     items: orig.items, related_shipment_id: orig.id,
+    ship_date: cleanShipDate(req.body?.ship_date),
     test_mode: shippo.isTestMode() ? 1 : 0,
     created_by: req.user.username,
   });
@@ -629,6 +651,7 @@ app.post('/api/returns', wrap(async (req, res) => {
     sender: physical, return_address: physical,
     parcels: cleanParcels(req.body?.parcels), items: cleanItems(req.body?.items),
     device_list: cleanDeviceList(req.body?.device_list),
+    ship_date: cleanShipDate(req.body?.ship_date),
     test_mode: shippo.isTestMode() ? 1 : 0,
     created_by: req.user.username,
   });

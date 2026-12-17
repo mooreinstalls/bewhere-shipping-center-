@@ -103,6 +103,8 @@ for (const sql of [
   'ALTER TABLE users ADD COLUMN pin_locked_until INTEGER',
   // When the label was bought (Home totals count by this, not by when the quote was made).
   'ALTER TABLE shipments ADD COLUMN purchased_at INTEGER',
+  // Day the package will be handed to the carrier (YYYY-MM-DD); empty = today.
+  'ALTER TABLE shipments ADD COLUMN ship_date TEXT',
 ]) {
   try { db.exec(sql); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
 }

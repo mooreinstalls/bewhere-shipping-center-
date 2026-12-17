@@ -217,7 +217,10 @@
                     <label class="check" id="returnToOtherWrap"><input type="checkbox" id="returnToOther"> Undeliverable packages go back to this address (otherwise to BeWhere, Douglassville)</label>
                   </div>
                 </div>
-                <div class="row"><button id="rateBtn" class="btn primary">Compare rates</button></div>
+                <div class="row wrap rate-go">
+                  <label class="shipdate">Ship date (blank = today) <input type="date" id="shipDate" title="Day the package goes to UPS/FedEx. Leave empty for today."></label>
+                  <button id="rateBtn" class="btn primary">Compare rates</button>
+                </div>
                 <div id="ratesList"></div>
               </div>
 

@@ -390,6 +390,7 @@ function resetShip() {
   resetRates();
   $('#labelCard').classList.add('hidden');
   setShipFrom(null);
+  setShipDate('');
   loadingDraft = false;
   setDraftStatus('');
 }
@@ -611,10 +612,36 @@ $('#rateBtn').addEventListener('click', (e) => busy(e.target, async () => {
     order_number: $('#orderNumber').value.trim(),
     ship_from: readShipFrom(),
     device_list: shipDevices.get(),
+    ship_date: $('#shipDate').value,
   };
   const s = await api('POST', ship.kind === 'return' ? '/api/returns' : '/api/rates', body);
   showShipmentRates(s);
 }));
+
+// ---- ship date: empty = today; up to 14 days ahead ----
+const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function setShipDate(v) {
+  const inp = $('#shipDate');
+  inp.min = dayKey(Date.now());
+  inp.max = dayKey(Date.now() + 14 * 86400_000);
+  inp.value = v && v > inp.min ? v : '';
+}
+/** When the package is handed over: the stored ship date if still ahead, otherwise now. */
+const shipFrom = (shipDate) => Math.max(Date.now(), shipDate ? Date.parse(`${shipDate}T12:00:00`) : 0);
+setShipDate('');
+// Changing the date after rates are shown asks UPS/FedEx again for that day.
+let shipDateTimer = null;
+$('#shipDate').addEventListener('change', () => {
+  clearTimeout(shipDateTimer); // typing a date fires a change per part: wait until it settles
+  shipDateTimer = setTimeout(async () => {
+    if (!ship.shipment || ship.finished) return;
+    const inp = $('#shipDate');
+    inp.disabled = true;
+    try {
+      showShipmentRates(await api('POST', `/api/shipments/${ship.shipment.id}/rerate`, { ship_date: inp.value }));
+    } catch (e) { toast(e.message, 6000); } finally { inp.disabled = false; }
+  }, 700);
+});
 
 function sortRates(rates) {
   const pref = cfg.carrier_preference;
@@ -624,9 +651,9 @@ function sortRates(rates) {
 }
 
 // "Arrives Fri, Dec 11 · 2 business days" if shipped today.
-function arrivalText(r) {
+function arrivalText(r, shipDate) {
   if (r.estimated_days == null) return r.duration_terms || 'No delivery estimate from the carrier';
-  return `Arrives ${fmtDay(arrivalDate(r.estimated_days))} · ${r.estimated_days} business day${r.estimated_days === 1 ? '' : 's'}`;
+  return `Arrives ${fmtDay(arrivalDate(r.estimated_days, shipFrom(shipDate)))} · ${r.estimated_days} business day${r.estimated_days === 1 ? '' : 's'}`;
 }
 /** Shipment lists: company first, contact name after it in grey; contact alone if there is no company. */
 function whoEls(s, retPrefix) {
@@ -686,21 +713,40 @@ function showShipmentRates(s) {
       }
     });
   };
+  const bar = el('div', { class: 'rate-bar' });
+  box.append(bar);
   if (carriers.size > 1) {
     const seg = el('div', { class: 'seg small-seg rate-filter' },
       el('button', { type: 'button', 'data-rc': 'all' }, `All (${s.rates.length})`),
       ...['ups', 'fedex'].filter((c) => carriers.has(c)).map((c) =>
         el('button', { type: 'button', 'data-rc': c }, `${c === 'ups' ? 'UPS' : 'FedEx'} (${s.rates.filter((r) => carrierOf(r) === c).length})`)));
-    box.append(seg);
+    bar.append(seg);
     segment(seg, 'rc', applyCarrierFilter);
   }
-  for (const r of sortRates(s.rates)) {
+  // Sort: cheapest first, or quickest delivery first (same speed → cheaper first; no estimate → last).
+  const rowsByRate = new Map();
+  const listBox = el('div', { class: 'rate-rows' });
+  const applySort = (mode) => {
+    localStorage.setItem('bw_rate_sort', mode);
+    const days = (r) => r.estimated_days ?? 999;
+    const order = mode === 'fastest'
+      ? [...s.rates].sort((a, b) => days(a) - days(b) || Number(a.amount) - Number(b.amount))
+      : sortRates(s.rates);
+    for (const r of order) listBox.append(rowsByRate.get(r));
+  };
+  const sortSeg = el('div', { class: 'seg small-seg rate-sort' },
+    el('button', { type: 'button', 'data-rs': 'cheapest' }, 'Cheapest'),
+    el('button', { type: 'button', 'data-rs': 'fastest' }, 'Quickest delivery'));
+  bar.append(el('div', { class: 'rate-sort-wrap' }, el('span', { class: 'muted' }, 'Sort'), sortSeg));
+  segment(sortSeg, 'rs', applySort);
+  box.append(listBox);
+  for (const r of s.rates) {
     const radio = el('input', { type: 'radio', name: 'rate', value: r.object_id });
     const row = el('label', { class: 'rate', 'data-carrier': carrierOf(r) }, radio,
       el('div', { class: 'svc' }, el('strong', {}, `${r.carrier} ${r.service}`),
         Number(r.amount) === cheapest ? el('span', { class: 'tag' }, 'Cheapest') : null,
         r.estimated_days != null && r.estimated_days === fastest ? el('span', { class: 'tag' }, 'Fastest') : null,
-        el('div', { class: 'small arrive' }, arrivalText(r)),
+        el('div', { class: 'small arrive' }, arrivalText(r, s.ship_date)),
         r.account_label ? el('div', { class: `acct ${r.account_shippo ? 'shippo' : 'own'}` }, r.account_label) : null),
       el('div', { class: 'amt' }, money(r.amount, r.currency)));
     radio.addEventListener('change', () => {
@@ -708,15 +754,18 @@ function showShipmentRates(s) {
       $$('.rate', box).forEach((x) => x.classList.toggle('sel', x === row));
       renderSummary();
     });
-    box.append(row);
+    rowsByRate.set(r, row);
   }
+  const sortStart = localStorage.getItem('bw_rate_sort') === 'fastest' ? 'fastest' : 'cheapest';
+  setSegment(sortSeg, 'rs', sortStart);
+  applySort(sortStart);
   if (carriers.size > 1) {
     const saved = localStorage.getItem('bw_rate_carrier');
     const start = saved && (saved === 'all' || carriers.has(saved)) ? saved : 'all';
     setSegment($('.rate-filter', box), 'rc', start);
     applyCarrierFilter(start);
   }
-  box.append(el('div', { class: 'muted small' }, `Quote #${s.id} saved ${fmtDate(s.rated_at)}${s.test_mode ? ' · TEST rates' : ''}`));
+  box.append(el('div', { class: 'muted small' }, `Quote #${s.id} saved ${fmtDate(s.rated_at)} · shipping ${s.ship_date && shipFrom(s.ship_date) > Date.now() ? fmtDay(new Date(`${s.ship_date}T12:00:00`)) : 'today'}${s.test_mode ? ' · TEST rates' : ''}`));
   $('#rateActions').classList.remove('hidden');
   $('#verifyBox').classList.remove('hidden');
   renderBatteryInfo(s);
@@ -909,12 +958,12 @@ async function loadQuotes() {
       el('div', { class: 'top' }, el('label', { class: 'pick' }, pick, whoEls(s, 'RETURN · ')),
         el('span', { class: 'muted small' }, fmtDate(s.created_at))),
       el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · ${s.parcels.length} pkg · order ${s.order_number || '—'}${s.test_mode ? ' · TEST' : ''}`),
-      cheapest ? el('div', { class: 'small' }, `Cheapest ${money(cheapest.amount)} · ${cheapest.carrier} ${cheapest.service} · ${arrivalText(cheapest)}`) : null,
+      cheapest ? el('div', { class: 'small' }, `Cheapest ${money(cheapest.amount)} · ${cheapest.carrier} ${cheapest.service} · ${arrivalText(cheapest, s.ship_date)}`) : null,
       (() => {
         const withDays = (s.rates || []).filter((r) => r.estimated_days != null);
         if (!withDays.length) return null;
         const f = withDays.reduce((a, b) => (a.estimated_days < b.estimated_days || (a.estimated_days === b.estimated_days && Number(a.amount) <= Number(b.amount)) ? a : b));
-        return f === cheapest ? null : el('div', { class: 'small' }, `Fastest ${money(f.amount)} · ${f.carrier} ${f.service} · ${arrivalText(f)}`);
+        return f === cheapest ? null : el('div', { class: 'small' }, `Fastest ${money(f.amount)} · ${f.carrier} ${f.service} · ${arrivalText(f, s.ship_date)}`);
       })(),
       el('div', { class: 'row wrap' },
         el('button', { class: 'primary', onclick: (e) => busy(e.target, () => openQuote(s)) }, 'Open & buy'),
@@ -932,6 +981,7 @@ async function openQuote(s) {
   $('#orderNumber').value = s.order_number || '';
   ship.items = s.items?.length ? s.items.map((i) => ({ device: i.device || '', quantity: i.quantity || '' })) : [{ device: '', quantity: '' }];
   setShipDevices(s.device_list);
+  setShipDate(s.ship_date);
   ship.packages = s.parcels.map((p) => ({ ...p, weight_estimated: true, source: 'saved', notes: ['From saved quote — re-weigh before buying'], options: [] }));
   renderItems(); renderShipPackages();
   $('#labelCard').classList.add('hidden');
@@ -1330,6 +1380,7 @@ function draftSnapshot() {
     mode: ship.mode,
     ship_from: readShipFrom(),
     device_list: shipDevices.get(),
+    ship_date: $('#shipDate').value,
   };
 }
 function draftHasContent(d) {
@@ -1484,6 +1535,7 @@ async function openDraft(id) {
   ship.packages = x.packages || [];
   setShipFrom(x.ship_from);
   setShipDevices(x.device_list);
+  setShipDate(x.ship_date);
   renderRecipientTitle(); renderFromSummary();
   renderItems(); renderShipPackages();
   loadingDraft = false;
