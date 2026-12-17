@@ -1,6 +1,7 @@
 import { arrivalDate, fmtDay } from '/dates.js';
 import { initDeviceList, mountDeviceList } from '/devicelist.js';
 import { initRma } from '/rma.js';
+import { mountCustoms } from '/customs.js';
 // BeWhere Shipping Center — front end. Talks only to our own server (/api);
 // no API keys ever reach the browser.
 
@@ -70,6 +71,24 @@ const calc = { qty: {}, mode: 'auto', packages: [] };
 // ======================= DEVICE LIST (module: /devicelist.js) =======================
 const devHelpers = { $, el, clear, msg, table, busy, api, toast };
 const devicesTab = initDeviceList(devHelpers, { woFallback: () => $('#orderNumber').value });
+// Customs (own module): shown when the package crosses a border.
+const shipFromCountry = () => {
+  const sf = ship.shipFrom || {};
+  if (sf.mode === 'other') return (readFromForm().country || 'US').toUpperCase();
+  const a = cfg?.addresses || {};
+  const saved = ship.kind === 'return' || sf.mode === 'physical' ? a.physical_origin : a.printed_sender;
+  return (saved?.country || 'US').toUpperCase();
+};
+const customs = mountCustoms($('#customsMount'), devHelpers, {
+  catalog: () => cfg?.catalog,
+  items: () => ship.items,
+  kind: () => ship.kind,
+  orderNumber: () => $('#orderNumber').value.trim(),
+  fromCountry: shipFromCountry,
+  toCountry: () => (readRecipient().country || 'US').toUpperCase(),
+  user: () => cfg?.user?.username || '',
+  onChange: () => { if (ship.shipment && !ship.finished) resetRates(); else scheduleDraftSave(); },
+});
 
 // Device list attached to the order on New shipment.
 const shipDevices = mountDeviceList($('#shipDevicesMount'), devHelpers, {
@@ -394,6 +413,7 @@ function resetShip() {
   $('#labelCard').classList.add('hidden');
   setShipFrom(null);
   setShipDate('');
+  customs.set(null);
   loadingDraft = false;
   setDraftStatus('');
 }
@@ -616,6 +636,7 @@ $('#rateBtn').addEventListener('click', (e) => busy(e.target, async () => {
     ship_from: readShipFrom(),
     device_list: shipDevices.get(),
     ship_date: $('#shipDate').value,
+    customs: customs.get(),
   };
   const s = await api('POST', ship.kind === 'return' ? '/api/returns' : '/api/rates', body);
   showShipmentRates(s);
@@ -858,6 +879,8 @@ function labelLinks(s) {
   return [
     zpl ? null : el('a', { class: 'button', href: `/api/shipments/${s.id}/label?view=1`, target: '_blank', rel: 'noopener' }, `Open label to print${all}`),
     el('a', { class: 'button', href: `/api/shipments/${s.id}/label`, download: '' }, `Download label${all}`),
+    // Customs: Shippo's commercial invoice, printed and put in the pouch with the label.
+    /^https:\/\//.test(s.selected_rate?.commercial_invoice_url || '') ? el('a', { class: 'button', href: s.selected_rate.commercial_invoice_url, target: '_blank', rel: 'noopener' }, 'Open customs invoice') : null,
   ];
 }
 
@@ -985,6 +1008,7 @@ async function openQuote(s) {
   ship.items = s.items?.length ? s.items.map((i) => ({ device: i.device || '', quantity: i.quantity || '' })) : [{ device: '', quantity: '' }];
   setShipDevices(s.device_list);
   setShipDate(s.ship_date);
+  customs.set(s.customs);
   ship.packages = s.parcels.map((p) => ({ ...p, weight_estimated: true, source: 'saved', notes: ['From saved quote — re-weigh before buying'], options: [] }));
   renderItems(); renderShipPackages();
   $('#labelCard').classList.add('hidden');
@@ -1072,6 +1096,7 @@ async function reship(s) {
   $('#orderNumber').value = s.order_number || '';
   ship.items = s.items?.length ? s.items.map((i) => ({ device: i.device || '', quantity: i.quantity || '' })) : [{ device: '', quantity: '' }];
   setShipDevices(s.device_list);
+  customs.set(s.customs);
   ship.packages = (s.parcels || []).map((p) => ({
     length: p.length, width: p.width, height: p.height, weight: p.weight, contents: p.contents || [],
     weight_estimated: true, source: 'reship', notes: [`Same as the shipment of ${fmtDate(s.created_at)} — re-weigh before buying`], options: [],
@@ -1185,22 +1210,27 @@ function renderCatalogTables() {
   const devRows = c.devices.map((d) => {
     const tr = el('tr', {}, el('td', {}, el('strong', {}, d.code)),
       cellInput(d.length, numAttrs), cellInput(d.width, numAttrs), cellInput(d.height, numAttrs), cellInput(d.weight, numAttrs),
-      cellInput(d.aliases.join(', ')), cellInput(d.battery_info, { placeholder: 'e.g. Li-ion in equipment' }));
+      cellInput(d.aliases.join(', ')), cellInput(d.battery_info, { placeholder: 'e.g. Li-ion in equipment' }),
+      cellInput(d.customs_description, { placeholder: 'e.g. GPS tracking device' }), cellInput(d.hs_code, { placeholder: 'From BeWhere', inputmode: 'decimal' }),
+      cellInput(d.origin_country, { maxlength: 2, placeholder: 'CN' }), cellInput(d.customs_value, numAttrs));
     tr.append(el('td', {}, el('button', { onclick: (e) => busy(e.target, async () => {
       const v = $$('input', tr).map((i) => i.value);
       updateCatalog(await api('PUT', `/api/devices/${encodeURIComponent(d.code)}`, {
         length: v[0], width: v[1], height: v[2], weight: v[3], aliases: v[4].split(','), battery_info: v[5],
+        customs_description: v[6], hs_code: v[7], origin_country: v[8], customs_value: v[9],
       }));
     }) }, 'Save')));
     return tr;
   });
-  const newDev = el('tr', {}, cellInput('', { placeholder: 'New device' }), cellInput('', numAttrs), cellInput('', numAttrs), cellInput('', numAttrs), cellInput('', numAttrs), cellInput(''), cellInput(''));
+  const newDev = el('tr', {}, cellInput('', { placeholder: 'New device' }), cellInput('', numAttrs), cellInput('', numAttrs), cellInput('', numAttrs), cellInput('', numAttrs), cellInput(''), cellInput(''),
+    cellInput('', { placeholder: 'e.g. GPS tracking device' }), cellInput('', { inputmode: 'decimal' }), cellInput('', { maxlength: 2 }), cellInput('', numAttrs));
   newDev.append(el('td', {}, el('button', { onclick: (e) => busy(e.target, async () => {
     const v = $$('input', newDev).map((i) => i.value);
     if (!v[0].trim()) throw new Error('Enter a device name.');
-    updateCatalog(await api('PUT', `/api/devices/${encodeURIComponent(v[0].trim())}`, { length: v[1], width: v[2], height: v[3], weight: v[4], aliases: v[5].split(','), battery_info: v[6] }));
+    updateCatalog(await api('PUT', `/api/devices/${encodeURIComponent(v[0].trim())}`, { length: v[1], width: v[2], height: v[3], weight: v[4], aliases: v[5].split(','), battery_info: v[6],
+      customs_description: v[7], hs_code: v[8], origin_country: v[9], customs_value: v[10] }));
   }) }, 'Add')));
-  clear($('#devicesTable')).append(table(['Device', 'L', 'W', 'H', 'lb', 'Aliases', 'Battery note', ''], [...devRows, newDev]));
+  clear($('#devicesTable')).append(table(['Device', 'L', 'W', 'H', 'lb', 'Aliases', 'Battery note', 'Customs description', 'HS code', 'Made in', 'Value $ each', ''], [...devRows, newDev]));
 
   // Cartons
   const devOpts = (sel) => c.devices.map((d) => el('option', { value: d.code, selected: d.code === sel }, d.code));
@@ -1323,6 +1353,7 @@ start().catch((e) => { console.error(e); showLogin(); });
 // ======================= SUMMARY (ship screen) =======================
 function renderSummary(purchased) {
   scheduleDraftSave();
+  customs.refresh();
   const r = readRecipient();
   const dl = clear($('#summaryList'));
   const add = (k, ...v) => dl.append(el('dt', {}, k), el('dd', {}, ...v));
@@ -1413,6 +1444,7 @@ function draftSnapshot() {
     ship_from: readShipFrom(),
     device_list: shipDevices.get(),
     ship_date: $('#shipDate').value,
+    customs: customs.snapshot(),
   };
 }
 function draftHasContent(d) {
@@ -1568,6 +1600,7 @@ async function openDraft(id) {
   setShipFrom(x.ship_from);
   setShipDevices(x.device_list);
   setShipDate(x.ship_date);
+  customs.set(x.customs);
   renderRecipientTitle(); renderFromSummary();
   renderItems(); renderShipPackages();
   loadingDraft = false;

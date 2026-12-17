@@ -1,5 +1,5 @@
 // RMAs tab: devices BeWhere customers send back. Steps: Expected → Received →
-// Inspecting → Sent to BeWhere support → (With Titan, only when more help is
+// Inspecting → Sent to BeWhere support → (With Ivan, only when more help is
 // needed) → Closed. Serial numbers are scanned one after another, so an RMA
 // holds one device or many, each with its own result.
 // Talks to /api/rmas (src/rma.js). A return label made from an RMA uses the RMA #
@@ -14,13 +14,13 @@
 //   trackLine(status, at)     → plain-words tracking line
 //   onCount(n)                → open RMA count for the menu badge
 
-const STAGES = ['expected', 'received', 'inspecting', 'reported', 'titan', 'closed'];
+const STAGES = ['expected', 'received', 'inspecting', 'reported', 'ivan', 'closed'];
 const NAMES = {
   expected: 'Expected', received: 'Received', inspecting: 'Inspecting',
-  reported: 'Sent to BeWhere support', titan: 'With Titan', closed: 'Closed',
+  reported: 'Sent to BeWhere support', ivan: 'With Ivan', closed: 'Closed',
 };
-// Main path; "With Titan" is a side step only taken when more help is needed.
-const NEXT = { expected: 'received', received: 'inspecting', inspecting: 'reported', reported: 'closed', titan: 'closed' };
+// Main path; "With Ivan" is a side step only taken when more help is needed.
+const NEXT = { expected: 'received', received: 'inspecting', inspecting: 'reported', reported: 'closed', ivan: 'closed' };
 const RESULTS = ['No fault found', 'Faulty', 'Physical damage', 'Battery issue', 'Needs more help'];
 const REASONS = ['Not powering on', 'Not reporting / no GPS', 'Battery drains fast', 'Physical damage', 'Wrong item shipped', 'No longer needed'];
 const ADDRESS = [
@@ -93,7 +93,7 @@ export function initRma(h, hooks) {
     const open = STAGES.filter((s) => s !== 'closed').reduce((n, s) => n + (counts[s] || 0), 0);
     hooks.onCount?.(open);
     const btn = (key, label, n) => el('button', {
-      class: `rma-chip${filter === key ? ' active' : ''}${key === 'titan' && n ? ' titan' : ''}`, 'aria-pressed': filter === key ? 'true' : 'false',
+      class: `rma-chip${filter === key ? ' active' : ''}${key === 'ivan' && n ? ' ivan' : ''}`, 'aria-pressed': filter === key ? 'true' : 'false',
       onclick: () => { filter = key; load(); },
     }, el('b', {}, n), el('span', {}, label));
     strip.replaceChildren(
@@ -120,18 +120,18 @@ export function initRma(h, hooks) {
     for (const r of rmas) list.append(item(r));
   }
 
-  /** Step bar: done steps show their date; With Titan only appears once it was used. */
+  /** Step bar: done steps show their date; With Ivan only appears once it was used. */
   function steps(r, onPick) {
     const at = r.stage_at || {};
     const cur = STAGES.indexOf(r.stage);
-    // In the list, optional steps (Expected, With Titan) only show when they were
+    // In the list, optional steps (Expected, With Ivan) only show when they were
     // used; the editor shows every step so any can be picked.
-    const shown = STAGES.filter((s) => onPick || !['expected', 'titan'].includes(s) || r.stage === s || at[s]);
+    const shown = STAGES.filter((s) => onPick || !['expected', 'ivan'].includes(s) || r.stage === s || at[s]);
     return el('ol', { class: 'rma-steps' }, shown.map((s) => {
       const i = STAGES.indexOf(s);
       const state = s === r.stage ? 'now' : (i < cur || at[s]) && i <= cur ? 'done' : 'todo';
       const label = [el('span', {}, NAMES[s]), at[s] && state !== 'todo' ? el('small', {}, shortDay(at[s])) : null];
-      return el('li', { class: `${state}${s === 'titan' ? ' titan' : ''}` },
+      return el('li', { class: `${state}${s === 'ivan' ? ' ivan' : ''}` },
         onPick ? el('button', { type: 'button', onclick: () => onPick(s), 'aria-current': state === 'now' ? 'step' : null }, label) : label);
     }));
   }
@@ -156,7 +156,7 @@ export function initRma(h, hooks) {
       tracking(r),
       el('div', { class: 'row wrap' },
         next ? el('button', { class: 'primary', onclick: (e) => busy(e.target, () => move(r, next)) }, `Next: ${NAMES[next]}`) : null,
-        ['inspecting', 'reported'].includes(r.stage) ? el('button', { onclick: (e) => busy(e.target, () => move(r, 'titan')) }, 'Get Titan involved') : null,
+        ['inspecting', 'reported'].includes(r.stage) ? el('button', { onclick: (e) => busy(e.target, () => move(r, 'ivan')) }, 'Get Ivan involved') : null,
         el('button', { onclick: () => openEditor(r) }, 'Open'),
         r.items.length && r.stage !== 'expected' ? el('button', { onclick: (e) => copyReport(r, e.target) }, 'Copy report for support') : null,
         r.items.length ? el('a', { class: 'button', href: `/api/rmas/${r.id}/issue-label?view=1`, target: '_blank', rel: 'noopener' }, 'Print issue label') : null,
@@ -209,6 +209,12 @@ export function initRma(h, hooks) {
     hooks.startShipment({ kind: 'return', address: r.customer, orderNumber: r.rma_number, items: shipItems(r) });
     toast(`Return label for ${r.rma_number}: check the address and boxes, then compare rates.`, 5000);
   }
+  // Send the RMA's devices somewhere else (e.g. to BeWhere in Canada): pick the
+  // address on New shipment; customs is filled in from the devices.
+  function shipOn(r) {
+    hooks.startShipment({ kind: 'outbound', address: {}, orderNumber: r.rma_number, items: shipItems(r) });
+    toast(`Shipment of ${r.rma_number}'s devices: pick the address (Find a saved customer). Customs appears for Canada.`, 6000);
+  }
   function shipBack(r) {
     hooks.startShipment({ kind: 'outbound', address: r.customer, orderNumber: r.rma_number, items: shipItems(r) });
     toast(`Shipment for ${r.rma_number}: check devices and boxes, then compare rates.`, 5000);
@@ -219,7 +225,7 @@ export function initRma(h, hooks) {
     const isNew = !r;
     const data = r ? structuredClone(r) : {
       rma_number: '', opened_on: todayKey(), stage: 'received', stage_at: {}, customer: { country: 'US' }, order_number: '',
-      items: [], reason: '', resolution: '', inbound_tracking: '', titan_notes: '', notes: '', log: [], ...prefill,
+      items: [], reason: '', resolution: '', inbound_tracking: '', ivan_notes: '', notes: '', log: [], ...prefill,
     };
     if (isNew && !data.rma_number) {
       try { data.rma_number = (await api('GET', '/api/rmas/next-number')).rma_number; } catch { /* server fills it on save */ }
@@ -231,7 +237,7 @@ export function initRma(h, hooks) {
 
     // Step bar: click a step to set it.
     const stepsBox = el('div');
-    const drawSteps = () => stepsBox.replaceChildren(steps({ ...data, stage, stage_at: { ...data.stage_at, [stage]: data.stage_at?.[stage] || Date.now() } }, (s) => { stage = s; drawSteps(); titanBox.open = titanBox.open || s === 'titan'; }));
+    const drawSteps = () => stepsBox.replaceChildren(steps({ ...data, stage, stage_at: { ...data.stage_at, [stage]: data.stage_at?.[stage] || Date.now() } }, (s) => { stage = s; drawSteps(); ivanBox.open = ivanBox.open || s === 'ivan'; }));
 
     // Customer.
     const cust = {};
@@ -292,9 +298,9 @@ export function initRma(h, hooks) {
     }
     renderItems();
 
-    const titanBox = el('details', { class: 'rma-titan', open: data.stage === 'titan' || !!data.titan_notes },
-      el('summary', {}, 'Titan (only when more help is needed)'),
-      el('label', {}, 'What Titan was asked, who, ticket #, answer', f.titan_notes = el('textarea', { rows: 3 }, data.titan_notes || '')));
+    const ivanBox = el('details', { class: 'rma-ivan', open: data.stage === 'ivan' || !!data.ivan_notes },
+      el('summary', {}, 'Ivan (only when more help is needed)'),
+      el('label', {}, 'What Ivan was asked, who, ticket #, answer', f.ivan_notes = el('textarea', { rows: 3 }, data.ivan_notes || '')));
     const out = el('div');
     const log = (data.log || []).slice().reverse();
     const current = () => ({ ...data, ...readForm(stage) });
@@ -325,7 +331,7 @@ export function initRma(h, hooks) {
         el('label', {}, 'Return tracking (if the customer used their own label)', input('inbound_tracking')),
         el('label', {}, 'Outcome from BeWhere support (replace, credit…)', input('resolution')),
         el('label', { class: 'span2' }, 'Notes', f.notes = el('textarea', { rows: 3 }, data.notes || ''))),
-      titanBox,
+      ivanBox,
       !isNew ? tracking(data) : null,
       out,
       el('div', { class: 'row wrap' },
@@ -336,6 +342,7 @@ export function initRma(h, hooks) {
         el('button', { class: 'btn', onclick: (e) => printLabel(e.target, true) }, 'Print one label per device'),
         !isNew ? el('button', { class: 'btn', onclick: () => returnLabel(current()) }, 'Return label') : null,
         !isNew ? el('button', { class: 'btn', onclick: () => shipBack(current()) }, 'Ship to customer') : null,
+        !isNew ? el('button', { class: 'btn', onclick: () => shipOn(current()) }, 'Ship these devices…') : null,
         !isNew && hooks.isAdmin() ? el('button', { class: 'btn danger', onclick: (e) => busy(e.target, async () => {
           if (!confirm(`Delete ${data.rma_number}? Its history is lost. Labels already bought are not affected.`)) return;
           await api('DELETE', `/api/rmas/${data.id}`);
@@ -357,7 +364,7 @@ export function initRma(h, hooks) {
         customer: Object.fromEntries(Object.entries(cust).map(([k, v]) => [k, v.value.trim()])),
         items: items.map((i) => ({ serial: String(i.serial || '').trim(), device: String(i.device || '').trim(), result: i.result || '', finding: String(i.finding || '').trim() })),
         reason: String(data.reason || '').trim(), resolution: f.resolution.value.trim(), inbound_tracking: f.inbound_tracking.value.trim(),
-        titan_notes: f.titan_notes.value.trim(), notes: f.notes.value.trim(),
+        ivan_notes: f.ivan_notes.value.trim(), notes: f.notes.value.trim(),
       };
     }
 

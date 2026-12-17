@@ -181,6 +181,14 @@ export async function rateShipment(o) {
   // Shippo: for return labels, keep from/to as for the outbound shipment;
   // Shippo/the carrier swaps them. Do not swap manually.
   if (o.isReturn) body.extra.is_return = true;
+  // Crossing a border: create the customs items and declaration first, then
+  // attach the declaration to the shipment (UPS/FedEx rate and label with it).
+  if (o.customs) {
+    const itemIds = [];
+    for (const item of o.customs.items) itemIds.push((await call('POST', '/customs/items', item)).object_id);
+    const decl = await call('POST', '/customs/declarations', { ...o.customs.declaration, items: itemIds });
+    body.customs_declaration = decl.object_id;
+  }
 
   // UPS/FedEx sometimes answer "Too Many Requests" (busy, especially Shippo's
   // shared test accounts). Wait and ask again a couple of times before giving up.

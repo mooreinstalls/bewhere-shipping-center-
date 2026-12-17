@@ -19,6 +19,7 @@ import { extractText, getDocumentProxy } from 'unpdf';
 import { isSheet, isOldXls, sheetToText } from './src/sheet.js';
 import { deviceListRouter, cleanDeviceList } from './src/devicelist.js';
 import { rmaRouter } from './src/rma.js';
+import { cleanCustoms, customsWarnings, shippoCustoms, needsCustoms } from './src/customs.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -271,6 +272,14 @@ app.put('/api/devices/:code', requireAdmin, wrap((req, res) => {
   db.prepare(`INSERT INTO devices(code,length,width,height,weight,aliases,battery_info) VALUES(?,?,?,?,?,?,?)
     ON CONFLICT(code) DO UPDATE SET length=excluded.length,width=excluded.width,height=excluded.height,weight=excluded.weight,aliases=excluded.aliases,battery_info=excluded.battery_info`)
     .run(code, num(b.length, 'Length'), num(b.width, 'Width'), num(b.height, 'Height'), num(b.weight, 'Weight'), JSON.stringify(aliases), String(b.battery_info || '').slice(0, 300));
+  // Customs defaults (only when sent, so older screens don't wipe them).
+  if ('hs_code' in b || 'origin_country' in b || 'customs_description' in b || 'customs_value' in b) {
+    const hs = String(b.hs_code || '').replace(/[^\d.]/g, '').slice(0, 20);
+    const origin = String(b.origin_country || '').trim().toUpperCase();
+    if (origin && !/^[A-Z]{2}$/.test(origin)) throw bad('Made in: use the 2-letter country code, e.g. CN, CA, US.');
+    db.prepare('UPDATE devices SET customs_description=?, hs_code=?, origin_country=?, customs_value=? WHERE code=?')
+      .run(String(b.customs_description || '').trim().slice(0, 100), hs, origin, optNum(b.customs_value), code);
+  }
   res.json(catalog());
 }));
 app.delete('/api/devices/:code', requireAdmin, wrap((req, res) => {
@@ -502,7 +511,14 @@ function cleanShipDate(v) {
 const liveShipDate = (s) => (s.ship_date && s.ship_date > todayKey() ? s.ship_date : null);
 
 async function rateInto(shipment) {
+  const isReturn = shipment.kind === 'return';
+  const where = { from: shipment.sender, to: shipment.recipient, isReturn };
+  if (needsCustoms(shipment.sender, shipment.recipient) && !shipment.customs) {
+    throw bad('This shipment crosses a border. Fill in the Customs section on New shipment, then compare rates again.');
+  }
+  const customs = needsCustoms(shipment.sender, shipment.recipient) ? shipment.customs : null;
   const r = await shippo.rateShipment({
+    customs: customs ? shippoCustoms(customs, where) : null,
     shipDate: liveShipDate(shipment),
     from: shipment.sender,
     to: shipment.recipient,
@@ -513,7 +529,7 @@ async function rateInto(shipment) {
   });
   return updateShipment(shipment.id, {
     shippo_shipment_id: r.shipment_id, rates: r.rates, rated_at: Date.now(), ship_date: liveShipDate(shipment),
-    notes: r.messages.length ? r.messages.join('\n') : null,
+    notes: [...customsWarnings(customs, where), ...r.messages].join('\n') || null,
     test_mode: shippo.isTestMode() ? 1 : 0,
   });
 }
@@ -522,11 +538,13 @@ app.post('/api/rates', wrap(async (req, res) => {
   const b = req.body || {};
   const { from, returnTo } = chooseFrom(b);
   needPhone(from);
+  const recipient = cleanAddress(b.recipient, { label: 'Recipient' });
+  const customs = cleanCustoms(b.customs, { from, to: recipient, isReturn: false });
   const s = insertShipment({
     status: 'quote', kind: 'outbound',
     order_number: String(b.order_number || '').slice(0, 60),
     reference: String(b.reference || '').slice(0, 60),
-    recipient: cleanAddress(b.recipient, { label: 'Recipient' }),
+    recipient, customs,
     sender: from, return_address: returnTo,
     parcels: cleanParcels(b.parcels),
     items: cleanItems(b.items),
@@ -560,6 +578,9 @@ app.post('/api/shipments/:id/rerate', wrap(async (req, res) => {
     Object.assign(patch, { sender: from, return_address: from });
   }
   needPhone(patch.sender || s.sender);
+  if (req.body && 'customs' in req.body) {
+    patch.customs = cleanCustoms(req.body.customs, { from: patch.sender || s.sender, to: patch.recipient || s.recipient, isReturn: s.kind === 'return' });
+  }
   patch.status = 'quote';
   res.json(await rateInto(updateShipment(s.id, patch)));
 }));
@@ -603,6 +624,7 @@ app.post('/api/shipments/:id/buy', wrap(async (req, res) => {
     status: 'purchased', purchased_at: Date.now(),
     selected_rate: {
       ...rate, label_urls: t.label_urls, tracking_numbers: t.tracking_numbers,
+      commercial_invoice_url: t.commercial_invoice_url || null,
       expected_delivery: arrivalDate(rate.estimated_days, liveShipDate(s) ? new Date(`${liveShipDate(s)}T12:00:00`).getTime() : Date.now())?.getTime() ?? null,
     },
     shippo_transaction_id: t.transaction_id, carrier: rate.carrier, service: rate.service,
@@ -620,12 +642,19 @@ app.post('/api/shipments/:id/return', wrap(async (req, res) => {
   if (!orig) throw Object.assign(new Error('Not found'), { status: 404 });
   const { physical } = addresses();
   needPhone(physical);
+  const customer = req.body?.recipient ? cleanAddress(req.body.recipient, { label: 'Customer' }) : orig.recipient;
+  // Across a border: reuse the outbound declaration, now as returned goods.
+  let customs = null;
+  if (needsCustoms(physical, customer)) {
+    if (!orig.customs) throw bad('This return crosses a border and needs customs details. Use New shipment → Return label and fill in Customs.');
+    customs = cleanCustoms({ ...orig.customs, contents_type: 'RETURN_MERCHANDISE' }, { from: physical, to: customer, isReturn: true });
+  }
   // Shippo return labels: keep address_from = our address, address_to = customer,
   // and set extra.is_return; the carrier label is produced customer → us.
   const s = insertShipment({
     status: 'quote', kind: 'return',
     order_number: orig.order_number, reference: `RETURN ${orig.order_number || orig.id}`.slice(0, 35),
-    recipient: req.body?.recipient ? cleanAddress(req.body.recipient, { label: 'Customer' }) : orig.recipient,
+    recipient: customer, customs,
     sender: physical, return_address: physical,
     parcels: req.body?.parcels ? cleanParcels(req.body.parcels) : orig.parcels,
     items: orig.items, related_shipment_id: orig.id,
@@ -645,11 +674,13 @@ app.post('/api/returns', wrap(async (req, res) => {
   // Return label without an original shipment in history.
   const { from: physical } = chooseFrom(req.body || {}, { isReturn: true });
   needPhone(physical);
+  const customer = cleanAddress(req.body?.recipient, { label: 'Customer' });
+  const customs = cleanCustoms(req.body?.customs, { from: physical, to: customer, isReturn: true });
   const s = insertShipment({
     status: 'quote', kind: 'return',
     order_number: String(req.body?.order_number || '').slice(0, 60),
     reference: `RETURN ${req.body?.order_number || ''}`.trim().slice(0, 35),
-    recipient: cleanAddress(req.body?.recipient, { label: 'Customer' }),
+    recipient: customer, customs,
     sender: physical, return_address: physical,
     parcels: cleanParcels(req.body?.parcels), items: cleanItems(req.body?.items),
     device_list: cleanDeviceList(req.body?.device_list),
@@ -871,6 +902,7 @@ function cleanDraft(b) {
     shipment_id: Number.isInteger(d.shipment_id) ? d.shipment_id : null,
     ship_from: d.ship_from && typeof d.ship_from === 'object' && !Array.isArray(d.ship_from) ? d.ship_from : null,
     device_list: cleanDeviceList(d.device_list),
+    customs: d.customs && typeof d.customs === 'object' && !Array.isArray(d.customs) ? d.customs : null,
   };
 }
 app.get('/api/drafts', wrap((_req, res) => {

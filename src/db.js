@@ -105,6 +105,13 @@ for (const sql of [
   'ALTER TABLE shipments ADD COLUMN purchased_at INTEGER',
   // Day the package will be handed to the carrier (YYYY-MM-DD); empty = today.
   'ALTER TABLE shipments ADD COLUMN ship_date TEXT',
+  // Customs declaration for shipments that cross a border (src/customs.js).
+  'ALTER TABLE shipments ADD COLUMN customs TEXT',
+  // Customs defaults per device, used to fill in the declaration.
+  'ALTER TABLE devices ADD COLUMN customs_description TEXT',
+  'ALTER TABLE devices ADD COLUMN hs_code TEXT',
+  'ALTER TABLE devices ADD COLUMN origin_country TEXT',
+  'ALTER TABLE devices ADD COLUMN customs_value REAL',
 ]) {
   try { db.exec(sql); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
 }
@@ -164,7 +171,7 @@ export function catalog() {
 }
 
 // ---------- shipments ----------
-const JSON_COLS = ['recipient', 'sender', 'return_address', 'parcels', 'items', 'rates', 'selected_rate', 'verification', 'device_list'];
+const JSON_COLS = ['recipient', 'sender', 'return_address', 'parcels', 'items', 'rates', 'selected_rate', 'verification', 'device_list', 'customs'];
 
 export function rowToShipment(row) {
   if (!row) return null;

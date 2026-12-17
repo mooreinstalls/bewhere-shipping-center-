@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS rmas (
   reason TEXT,                      -- what the customer reported
   resolution TEXT,                  -- outcome agreed with BeWhere support
   inbound_tracking TEXT,            -- typed by hand when the customer used their own label
-  titan_notes TEXT,                 -- only when Titan was brought in
+  ivan_notes TEXT,                 -- only when Ivan was brought in
   notes TEXT,
   log TEXT NOT NULL DEFAULT '[]'    -- [{t, by, m}]
 );
@@ -32,11 +32,11 @@ CREATE INDEX IF NOT EXISTS idx_rma_stage ON rmas(stage, opened_on);
 `);
 
 // Workflow: device comes back from a BeWhere customer → inspected → result sent
-// to BeWhere support → (Titan brought in only when more help is needed) → closed.
-export const STAGES = ['expected', 'received', 'inspecting', 'reported', 'titan', 'closed'];
+// to BeWhere support → (Ivan brought in only when more help is needed) → closed.
+export const STAGES = ['expected', 'received', 'inspecting', 'reported', 'ivan', 'closed'];
 export const STAGE_NAMES = {
   expected: 'Expected', received: 'Received', inspecting: 'Inspecting',
-  reported: 'Sent to BeWhere support', titan: 'With Titan', closed: 'Closed',
+  reported: 'Sent to BeWhere support', ivan: 'With Ivan', closed: 'Closed',
 };
 export const RESULTS = ['', 'No fault found', 'Faulty', 'Physical damage', 'Battery issue', 'Needs more help'];
 const ADDRESS_FIELDS = ['name', 'company', 'street1', 'street2', 'city', 'state', 'zip', 'country', 'phone', 'email'];
@@ -97,7 +97,7 @@ export function cleanRma(b) {
     reason: str(b.reason, 500),
     resolution: str(b.resolution, 500),
     inbound_tracking: str(b.inbound_tracking, 80),
-    titan_notes: str(b.titan_notes, 5000),
+    ivan_notes: str(b.ivan_notes, 5000),
     notes: str(b.notes, 5000),
   };
 }
@@ -123,7 +123,7 @@ export function listRmas({ q = '', stage = '' } = {}) {
   if (stage === 'open') where.push("stage <> 'closed'");
   else if (STAGES.includes(stage)) { where.push('stage = ?'); args.push(stage); }
   if (q) {
-    where.push('(rma_number LIKE ? OR order_number LIKE ? OR customer LIKE ? OR items LIKE ? OR inbound_tracking LIKE ? OR notes LIKE ? OR titan_notes LIKE ?)');
+    where.push('(rma_number LIKE ? OR order_number LIKE ? OR customer LIKE ? OR items LIKE ? OR inbound_tracking LIKE ? OR notes LIKE ? OR ivan_notes LIKE ?)');
     const like = `%${q}%`;
     args.push(like, like, like, like, like, like, like);
   }
@@ -154,7 +154,7 @@ function save(id, data, user) {
   // Skipped steps on the main path count as done now (e.g. Received when an RMA is
   // created straight into Inspecting), so the step bar and CSV have their dates.
   const MAIN = ['received', 'inspecting', 'reported'];
-  for (const s of MAIN.slice(0, Math.max(0, MAIN.indexOf(data.stage === 'titan' || data.stage === 'closed' ? 'reported' : data.stage)))) if (!stageAt[s]) stageAt[s] = now;
+  for (const s of MAIN.slice(0, Math.max(0, MAIN.indexOf(data.stage === 'ivan' || data.stage === 'closed' ? 'reported' : data.stage)))) if (!stageAt[s]) stageAt[s] = now;
   // Going back a step (a mistake, or more work needed) clears the later steps' dates.
   const at = STAGES.indexOf(data.stage);
   for (const s of STAGES.slice(at + 1)) delete stageAt[s];
@@ -181,8 +181,8 @@ rmaRouter.get('/rmas', wrap((req, res) => {
 rmaRouter.get('/rmas/next-number', wrap((_req, res) => res.json({ rma_number: nextRmaNumber() })));
 // One line per device, so the file can be sorted and filtered by serial or result.
 rmaRouter.get('/rmas.csv', wrap((_req, res) => {
-  const head = ['RMA #', 'Stage', 'Opened', 'Received', 'Sent to support', 'Titan', 'Closed', 'Company', 'Contact', 'Original order #',
-    'Customer reported', 'Serial', 'Device', 'Result', 'Finding', 'Outcome', 'Return tracking', 'Titan notes', 'Notes'];
+  const head = ['RMA #', 'Stage', 'Opened', 'Received', 'Sent to support', 'Ivan', 'Closed', 'Company', 'Contact', 'Original order #',
+    'Customer reported', 'Serial', 'Device', 'Result', 'Finding', 'Outcome', 'Return tracking', 'Ivan notes', 'Notes'];
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const day = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
   const lines = [head.map(q).join(',')];
@@ -191,9 +191,9 @@ rmaRouter.get('/rmas.csv', wrap((_req, res) => {
     const inbound = [r.inbound_tracking, ...links.map((s) => s.tracking_number)].filter(Boolean).join(' ');
     const a = r.stage_at || {};
     for (const i of r.items.length ? r.items : [{}]) {
-      lines.push([r.rma_number, STAGE_NAMES[r.stage], r.opened_on, day(a.received), day(a.reported), day(a.titan), r.closed_on,
+      lines.push([r.rma_number, STAGE_NAMES[r.stage], r.opened_on, day(a.received), day(a.reported), day(a.ivan), r.closed_on,
         r.customer.company, r.customer.name, r.order_number, r.reason, i.serial, i.device, i.result, i.finding,
-        r.resolution, inbound, r.titan_notes, r.notes].map(q).join(','));
+        r.resolution, inbound, r.ivan_notes, r.notes].map(q).join(','));
     }
   }
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
