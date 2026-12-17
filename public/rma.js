@@ -355,7 +355,16 @@ export function initRma(h, hooks) {
     // Step bar: click a step to set it.
     const stepsBox = el('div');
     const drawSteps = () => stepsBox.replaceChildren(steps({ ...data, stage, awaiting: f.awaiting?.checked, stage_at: { ...data.stage_at, [stage]: data.stage_at?.[stage] || Date.now(), ...(f.received_on?.value && !f.awaiting?.checked ? { received: new Date(`${f.received_on.value}T12:00`).getTime() } : {}) } },
-      (s) => { stage = s; if (s !== 'received' && f.awaiting) f.awaiting.checked = false; drawSteps(); }));
+      (s) => {
+        // The Received step holds the arrival date: tapping it opens the date, it does not move the RMA back.
+        if (s === 'received') { pickReceived(); return; }
+        stage = s; if (f.awaiting) { f.awaiting.checked = false; f.received_on.disabled = false; } drawSteps();
+      }));
+    function pickReceived() {
+      if (f.awaiting.checked) { f.awaiting.checked = false; f.received_on.disabled = false; if (!f.received_on.value) f.received_on.value = todayKey(); drawSteps(); }
+      f.received_on.focus();
+      try { f.received_on.showPicker(); } catch { /* older browsers: focus is enough */ }
+    }
 
     // Customer.
     const cust = {};
@@ -464,7 +473,9 @@ export function initRma(h, hooks) {
     f.ivan = el('input', { type: 'checkbox', checked: !!data.ivan, onchange: () => { ivanNotes.classList.toggle('hidden', !f.ivan.checked && !f.ivan_notes.value); } });
     f.ivan_notes = el('textarea', { rows: 3 }, data.ivan_notes || '');
     const ivanNotes = el('label', { class: data.ivan || data.ivan_notes ? '' : 'hidden' }, 'What Ivan was asked, ticket #, answer', f.ivan_notes);
+    f.received_on = el('input', { type: 'date', max: todayKey(), value: receivedDay(), disabled: !!data.awaiting, onchange: () => drawSteps() });
     const tagsBox = el('div', { class: 'rma-tags' },
+      el('label', { class: 'rma-recv' }, el('span', {}, 'Received on'), f.received_on),
       el('label', { class: 'check' }, f.awaiting, el('span', {}, 'Not arrived yet (waiting for the device)')),
       el('label', { class: 'check' }, f.ivan, el('span', {}, 'Ivan is helping on this one')));
     const ivanBox = ivanNotes;
@@ -500,7 +511,6 @@ export function initRma(h, hooks) {
         el('label', {}, 'Shipping batch (set by “Ship together”)', input('batch', { placeholder: 'Not in a batch' })),
         // New RMA: the device usually arrived the day it is opened, so Received follows Opened.
         el('label', {}, 'Opened', input('opened_on', { type: 'date', onchange: () => { if (isNew && !f.awaiting.checked) { f.received_on.value = f.opened_on.value; drawSteps(); } } })),
-        el('label', {}, 'Received (day the device arrived)', f.received_on = el('input', { type: 'date', max: todayKey(), value: receivedDay(), disabled: !!data.awaiting, onchange: () => drawSteps() })),
         el('label', {}, 'Return tracking (if the customer used their own label)', input('inbound_tracking')),
         el('label', {}, 'Outcome from BeWhere support (replace, credit…)', input('resolution')),
         el('label', { class: 'span2' }, 'Notes', f.notes = el('textarea', { rows: 3 }, data.notes || ''))),
