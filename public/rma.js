@@ -30,6 +30,7 @@ const ADDRESS = [
 const LATE_DAYS = 14;
 const PRIORITY = { urgent: 'Urgent', normal: 'Normal', later: 'Can wait (ship with a batch)' };
 
+const dayKey = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const parseDay = (s) => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, m - 1, d); };
 const daysOpen = (s) => Math.max(0, Math.floor((Date.now() - parseDay(s)) / 864e5));
@@ -346,12 +347,14 @@ export function initRma(h, hooks) {
     };
     let stage = data.stage;
     const f = {};
+    // Received date: from the step's date, or today for a new RMA; editable.
+    const receivedDay = () => data.stage_at?.received ? dayKey(data.stage_at.received) : data.awaiting ? '' : data.opened_on || todayKey();
     const input = (key, attrs = {}) => (f[key] = el('input', { value: data[key] ?? '', autocomplete: 'off', ...attrs }));
     const uid = Math.random().toString(36).slice(2, 8);
 
     // Step bar: click a step to set it.
     const stepsBox = el('div');
-    const drawSteps = () => stepsBox.replaceChildren(steps({ ...data, stage, awaiting: f.awaiting?.checked, stage_at: { ...data.stage_at, [stage]: data.stage_at?.[stage] || Date.now() } },
+    const drawSteps = () => stepsBox.replaceChildren(steps({ ...data, stage, awaiting: f.awaiting?.checked, stage_at: { ...data.stage_at, [stage]: data.stage_at?.[stage] || Date.now(), ...(f.received_on?.value && !f.awaiting?.checked ? { received: new Date(`${f.received_on.value}T12:00`).getTime() } : {}) } },
       (s) => { stage = s; if (s !== 'received' && f.awaiting) f.awaiting.checked = false; drawSteps(); }));
 
     // Customer.
@@ -431,13 +434,13 @@ export function initRma(h, hooks) {
       const before = items.length;
       addSerials(r.serials.join(' '));
       if (r.tracking.length && !f.inbound_tracking.value.trim()) f.inbound_tracking.value = r.tracking.join(' ');
-      if (r.arrived) { f.opened_on.value = r.arrived; stage = 'received'; f.awaiting.checked = false; drawSteps(); }
+      if (r.arrived) { f.opened_on.value = r.arrived; f.received_on.value = r.arrived; f.received_on.disabled = false; stage = 'received'; f.awaiting.checked = false; drawSteps(); }
       if (!f.request.value.trim()) f.request.value = r.request;
       if (r.caseNumber && !f.rma_number.value.trim()) { f.rma_number.value = r.caseNumber; f.rma_number.classList.remove('missing'); }
       const found = [
         r.serials.length ? `${plural(items.length - before, 'serial')} added (${r.serials.join(', ')})` : 'No serial number found: scan or type it below',
         r.tracking.length ? `tracking ${r.tracking.join(', ')}` : null,
-        r.arrived ? `arrived ${r.arrivedText} (${fmtDay(r.arrived)}): set as the Opened date` : null,
+        r.arrived ? `arrived ${r.arrivedText} (${fmtDay(r.arrived)}): set as the Opened and Received date` : null,
         r.caseNumber ? `case # ${r.caseNumber}` : 'no RMA / case number in the email: type yours',
       ].filter(Boolean).join(' · ');
       emailMsg.append(msg(r.serials.length ? 'ok' : 'warn', found + '. Check them, then pick the customer and save.'));
@@ -452,7 +455,12 @@ export function initRma(h, hooks) {
     }
 
     // Tags beside the steps.
-    f.awaiting = el('input', { type: 'checkbox', checked: !!data.awaiting, onchange: () => { if (f.awaiting.checked) stage = 'received'; drawSteps(); } });
+    f.awaiting = el('input', { type: 'checkbox', checked: !!data.awaiting, onchange: () => {
+      if (f.awaiting.checked) stage = 'received';
+      f.received_on.disabled = f.awaiting.checked;
+      if (!f.awaiting.checked && !f.received_on.value) f.received_on.value = todayKey();
+      drawSteps();
+    } });
     f.ivan = el('input', { type: 'checkbox', checked: !!data.ivan, onchange: () => { ivanNotes.classList.toggle('hidden', !f.ivan.checked && !f.ivan_notes.value); } });
     f.ivan_notes = el('textarea', { rows: 3 }, data.ivan_notes || '');
     const ivanNotes = el('label', { class: data.ivan || data.ivan_notes ? '' : 'hidden' }, 'What Ivan was asked, ticket #, answer', f.ivan_notes);
@@ -490,7 +498,9 @@ export function initRma(h, hooks) {
       el('div', { class: 'grid' },
         el('label', {}, 'Priority', f.priority = el('select', {}, Object.entries(PRIORITY).map(([v, t]) => el('option', { value: v, selected: v === (data.priority || 'normal') }, t)))),
         el('label', {}, 'Shipping batch (set by “Ship together”)', input('batch', { placeholder: 'Not in a batch' })),
-        el('label', {}, 'Opened', input('opened_on', { type: 'date' })),
+        // New RMA: the device usually arrived the day it is opened, so Received follows Opened.
+        el('label', {}, 'Opened', input('opened_on', { type: 'date', onchange: () => { if (isNew && !f.awaiting.checked) { f.received_on.value = f.opened_on.value; drawSteps(); } } })),
+        el('label', {}, 'Received (day the device arrived)', f.received_on = el('input', { type: 'date', max: todayKey(), value: receivedDay(), disabled: !!data.awaiting, onchange: () => drawSteps() })),
         el('label', {}, 'Return tracking (if the customer used their own label)', input('inbound_tracking')),
         el('label', {}, 'Outcome from BeWhere support (replace, credit…)', input('resolution')),
         el('label', { class: 'span2' }, 'Notes', f.notes = el('textarea', { rows: 3 }, data.notes || ''))),
@@ -523,7 +533,7 @@ export function initRma(h, hooks) {
     function readForm(st) {
       if (scan.value.trim()) { addSerials(scan.value); scan.value = ''; }
       return {
-        rma_number: f.rma_number.value.trim(), opened_on: f.opened_on.value, stage: st, order_number: f.order_number.value.trim(),
+        rma_number: f.rma_number.value.trim(), opened_on: f.opened_on.value, received_on: f.awaiting.checked ? '' : f.received_on.value, stage: st, order_number: f.order_number.value.trim(),
         customer: Object.fromEntries(Object.entries(cust).map(([k, v]) => [k, v.value.trim()])),
         items: items.map((i) => ({ serial: String(i.serial || '').trim(), device: String(i.device || '').trim(), result: i.result || '', finding: String(i.finding || '').trim() })),
         reason: String(data.reason || '').trim(), resolution: f.resolution.value.trim(), inbound_tracking: f.inbound_tracking.value.trim(),

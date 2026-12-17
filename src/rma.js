@@ -106,7 +106,11 @@ export function cleanRma(b) {
   // Only the RMA / case number given by BeWhere or typed in: never made up here.
   if (!str(b.rma_number, 40)) throw bad('Enter the RMA or case number.');
   const opened = /^\d{4}-\d{2}-\d{2}$/.test(b.opened_on || '') ? b.opened_on : today();
+  const received = /^\d{4}-\d{2}-\d{2}$/.test(b.received_on || '') ? b.received_on : '';
+  if (received && received > today()) throw bad('The received date is in the future.');
+  // received_on is not a column: save() turns it into the Received step's date.
   return {
+    received_on: received,
     rma_number: str(b.rma_number, 40),
     opened_on: opened,
     stage,
@@ -165,7 +169,10 @@ export function rmaCounts() {
   return counts;
 }
 
-function save(id, data, user) {
+const dayKey = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+function save(id, input, user) {
+  const { received_on: receivedOn, ...data } = input;
   const now = Date.now();
   const who = user?.username || '';
   const old = id ? getRma(id) : null;
@@ -197,6 +204,12 @@ function save(id, data, user) {
   if (!old && stageAt.received && data.opened_on < today()) {
     const [y, m, d] = data.opened_on.split('-').map(Number);
     stageAt.received = new Date(y, m - 1, d, 12).getTime();
+  }
+  // Received date typed in (fix it after the fact): that day at noon.
+  if (receivedOn && stageAt.received && dayKey(stageAt.received) !== receivedOn) {
+    const [y, m, d] = receivedOn.split('-').map(Number);
+    stageAt.received = new Date(y, m - 1, d, 12).getTime();
+    if (old) log.push({ t: now, by: who, m: `Received date changed to ${receivedOn}` });
   }
   let closed = old?.closed_on || null;
   if (data.stage === 'closed' && old?.stage !== 'closed') closed = today();
