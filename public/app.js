@@ -28,6 +28,15 @@ function el(tag, attrs = {}, ...children) {
 const clear = (node) => { node.replaceChildren(); return node; };
 const msg = (kind, text) => el('div', { class: `msg ${kind}` }, text);
 const money = (a, c) => (!c || c === 'USD' ? `$${Number(a).toFixed(2)}` : `${a} ${c}`);
+// BeWhere's service fee per package, on top of postage. A bought label keeps the fee
+// it was bought with (labels from before the fee existed have none).
+function serviceFee(s) {
+  if (!s) return 0;
+  if (s.status === 'purchased' || s.status === 'voided') return Number(s.service_fee || 0);
+  return Math.round(Number(cfg.service_fee_per_package ?? 3) * Math.max(1, (s.parcels || []).length) * 100) / 100;
+}
+const withFee = (amount, s) => Number(amount || 0) + serviceFee(s);
+const feeNote = (amount, s, c) => (serviceFee(s) ? `postage ${money(amount, c)} + ${money(serviceFee(s), c)} service fee` : '');
 const fmtDate = (ms) => new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const dimsTxt = (p) => `${p.length}×${p.width}×${p.height}`;
 
@@ -814,7 +823,8 @@ function showShipmentRates(s) {
         r.estimated_days != null && r.estimated_days === fastest ? el('span', { class: 'tag' }, 'Fastest') : null,
         el('div', { class: 'small arrive' }, arrivalText(r, s.ship_date)),
         r.account_label ? el('div', { class: `acct ${r.account_shippo ? 'shippo' : 'own'}` }, r.account_label) : null),
-      el('div', { class: 'amt' }, money(r.amount, r.currency)));
+      el('div', { class: 'amt' }, money(withFee(r.amount, s), r.currency),
+        feeNote(r.amount, s, r.currency) ? el('div', { class: 'fee-note' }, feeNote(r.amount, s, r.currency)) : null));
     radio.addEventListener('change', () => {
       ship.selectedRate = r.object_id;
       $$('.rate', box).forEach((x) => x.classList.toggle('sel', x === row));
@@ -857,7 +867,7 @@ $('#buyBtn').addEventListener('click', (e) => busy(e.target, async () => {
   }
   const rate = ship.shipment.rates.find((r) => r.object_id === ship.selectedRate);
   const live = !cfg.test_mode;
-  if (!confirm(`${live ? 'BUY LIVE POSTAGE' : 'Buy TEST label'}: ${rate.carrier} ${rate.service} for ${money(rate.amount, rate.currency)}?`)) return;
+  if (!confirm(`${live ? 'BUY LIVE POSTAGE' : 'Buy TEST label'}: ${rate.carrier} ${rate.service} for ${money(rate.amount, rate.currency)} postage${serviceFee(ship.shipment) ? ` (+ ${money(serviceFee(ship.shipment))} service fee = ${money(withFee(rate.amount, ship.shipment))})` : ''}?`)) return;
   // Keep the order's device list as it is now (it may have been added after Compare rates).
   await api('PUT', `/api/shipments/${ship.shipment.id}/device-list`, { device_list: shipDevices.get() });
   let s;
@@ -931,7 +941,7 @@ function showLabel(s) {
   card.classList.remove('hidden');
   const box = clear($('#labelInfo'));
   box.append(
-    msg('ok', `${s.test_mode ? 'TEST label' : 'Label'} purchased: ${s.carrier} ${s.service} — ${money(s.amount, s.currency)}`),
+    msg('ok', `${s.test_mode ? 'TEST label' : 'Label'} purchased: ${s.carrier} ${s.service} — ${money(withFee(s.amount, s), s.currency)}${serviceFee(s) ? ` (${feeNote(s.amount, s, s.currency)})` : ''}`),
     el('p', {}, 'Tracking: ', s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number),
     el('div', { class: 'row wrap' }, labelLinks(s),
       s.device_list?.rows?.length ? deviceListButtons(s, () => {}) : null,
@@ -1026,12 +1036,12 @@ async function loadQuotes() {
       el('div', { class: 'top' }, el('label', { class: 'pick' }, pick, whoEls(s, 'RETURN · ')),
         el('span', { class: 'muted small' }, fmtDate(s.created_at))),
       el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · ${s.parcels.length} pkg · order ${s.order_number || '—'}${s.test_mode ? ' · TEST' : ''}`),
-      cheapest ? el('div', { class: 'small' }, `Cheapest ${money(cheapest.amount)} · ${cheapest.carrier} ${cheapest.service} · ${arrivalText(cheapest, s.ship_date)}`) : null,
+      cheapest ? el('div', { class: 'small' }, `Cheapest ${money(withFee(cheapest.amount, s))} · ${cheapest.carrier} ${cheapest.service} · ${arrivalText(cheapest, s.ship_date)}`) : null,
       (() => {
         const withDays = (s.rates || []).filter((r) => r.estimated_days != null);
         if (!withDays.length) return null;
         const f = withDays.reduce((a, b) => (a.estimated_days < b.estimated_days || (a.estimated_days === b.estimated_days && Number(a.amount) <= Number(b.amount)) ? a : b));
-        return f === cheapest ? null : el('div', { class: 'small' }, `Fastest ${money(f.amount)} · ${f.carrier} ${f.service} · ${arrivalText(f, s.ship_date)}`);
+        return f === cheapest ? null : el('div', { class: 'small' }, `Fastest ${money(withFee(f.amount, s))} · ${f.carrier} ${f.service} · ${arrivalText(f, s.ship_date)}`);
       })(),
       el('div', { class: 'row wrap' },
         el('button', { class: 'primary', onclick: (e) => busy(e.target, () => openQuote(s)) }, 'Open & buy'),
@@ -1104,7 +1114,7 @@ function historyItem(s, reload) {
         el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', whoEls(s, 'RETURN · ')),
         el('span', { class: 'muted small' }, fmtDate(s.created_at))),
       deliveryBadge(s),
-      el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · order ${s.order_number || '—'} · ${s.carrier || ''} ${s.service || ''}${s.selected_rate?.account_label ? ` (${s.selected_rate.account_label})` : ''} ${s.amount ? money(s.amount, s.currency) : ''}${s.test_mode ? ' · TEST' : ''}${s.created_by ? ' · ' + s.created_by : ''}`),
+      el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · order ${s.order_number || '—'} · ${s.carrier || ''} ${s.service || ''}${s.selected_rate?.account_label ? ` (${s.selected_rate.account_label})` : ''} ${s.amount ? money(withFee(s.amount, s), s.currency) + (serviceFee(s) ? ` (${feeNote(s.amount, s, s.currency)})` : '') : ''}${s.test_mode ? ' · TEST' : ''}${s.created_by ? ' · ' + s.created_by : ''}`),
       s.tracking_number ? el('div', { class: 'small' }, 'Tracking: ', s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number,
         trackSpan) : null,
       s.status === 'error' && s.notes ? msg('bad', s.notes) : null,
@@ -1211,6 +1221,7 @@ async function renderSettings() {
   $('#labelType').value = cfg.label_file_type;
   $('#carrierPref').value = cfg.carrier_preference;
   $('#tare').value = cfg.box_tare_lb;
+  $('#serviceFee').value = cfg.service_fee_per_package;
   $('#dunnage').value = cfg.dunnage_factor;
   addrForm($('#addrPrinted'), cfg.addresses.printed_sender);
   addrForm($('#addrPhysical'), cfg.addresses.physical_origin);
@@ -1222,6 +1233,7 @@ $('#saveSettingsBtn').addEventListener('click', (e) => busy(e.target, async () =
   const r = await api('PUT', '/api/settings', {
     sender_mode: $('#senderMode').value, label_file_type: $('#labelType').value, carrier_preference: $('#carrierPref').value,
     box_tare_lb: $('#tare').value, dunnage_factor: $('#dunnage').value,
+    service_fee_per_package: $('#serviceFee').value,
     addresses: { printed_sender: readAddr($('#addrPrinted')), physical_origin: readAddr($('#addrPhysical')) },
   });
   cfg = { ...cfg, ...r };
@@ -1426,7 +1438,8 @@ function renderSummary(purchased) {
   const est = ship.packages.some((p) => p.weight_estimated);
   add('Packages', ship.packages.length ? `${ship.packages.length} · ${w.toFixed(1)} lb${est ? ' (estimated)' : ''}` : el('span', { class: 'muted' }, 'None yet'));
   const rate = purchased?.selected_rate || ship.shipment?.rates?.find((x) => x.object_id === ship.selectedRate);
-  if (rate) add(purchased ? 'Purchased' : 'Selected rate', el('div', {}, `${rate.carrier} ${rate.service}`), rate.account_label ? el('div', { class: 'small muted' }, rate.account_label) : null, el('div', { class: 'total' }, money(rate.amount, rate.currency)));
+  if (rate) add(purchased ? 'Purchased' : 'Selected rate', el('div', {}, `${rate.carrier} ${rate.service}`), rate.account_label ? el('div', { class: 'small muted' }, rate.account_label) : null, el('div', { class: 'total' }, money(withFee(rate.amount, purchased || ship.shipment), rate.currency)),
+    serviceFee(purchased || ship.shipment) ? el('div', { class: 'small muted' }, feeNote(rate.amount, purchased || ship.shipment, rate.currency)) : null);
   // step completion marks
   const req = ['name', 'street1', 'city', 'state', 'zip', 'country'];
   $('#step1').classList.toggle('done', !!(r.name || items.length));
@@ -1456,7 +1469,7 @@ async function loadHome() {
   clear($('#stats')).append(
     linkStat(moving.length, 'In transit', 'transit', 'transit'),
     linkStat(late.length, 'Delayed', late.length ? 'alert' : '', 'delayed'),
-    stat(h2.labels_today, 'Labels today'), stat(h2.labels_week, 'Labels last 7 days'), stat(h2.open_quotes, 'Open quotes'), stat(money(h2.postage_month), 'Postage this month'));
+    stat(h2.labels_today, 'Labels today'), stat(h2.labels_week, 'Labels last 7 days'), stat(h2.open_quotes, 'Open quotes'), stat(money(h2.postage_month), 'Postage this month'), stat(money(h2.fees_month || 0), 'Service fees this month'));
   const lbox = clear($('#homeDelayed'));
   $('#homeDelayedCard').classList.toggle('hidden', !late.length);
   for (const s of late.slice(0, 5)) {

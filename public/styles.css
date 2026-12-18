@@ -600,3 +600,5 @@ details.devlist summary { cursor: pointer; font-size: 13px; color: var(--ink-2);
 .rma-email textarea { font-family: inherit; font-size: 14px; }
 .rma-ask { color: var(--ink-2); }
 .dstate.wait { background: #f1f0f5; color: #6b6880; }
+.amt { text-align: right; }
+.fee-note { font-size: 11px; font-weight: 400; color: var(--muted, #6b7280); white-space: nowrap; }

@@ -205,6 +205,13 @@ function chooseFrom(b, { isReturn = false } = {}) {
   return isReturn ? { from: base.physical, returnTo: base.physical } : { from: base.from, returnTo: base.returnTo };
 }
 
+/** BeWhere's service fee per package (Settings). Shown on top of postage; Shippo never charges it. */
+function serviceFeePerPackage() {
+  const raw = getSetting('service_fee_per_package');
+  const v = Number(raw);
+  return raw != null && raw !== '' && Number.isFinite(v) && v >= 0 ? v : 3; // not set yet → $3
+}
+
 function testLabelsPurchased() {
   return db.prepare("SELECT COUNT(*) AS n FROM shipments WHERE status IN ('purchased','voided') AND test_mode = 1").get().n;
 }
@@ -223,6 +230,7 @@ function settingsPayload() {
     sender_mode: getSetting('sender_mode'),
     label_file_type: getSetting('label_file_type'),
     box_tare_lb: getSetting('box_tare_lb'),
+    service_fee_per_package: serviceFeePerPackage(),
     dunnage_factor: getSetting('dunnage_factor'),
     carrier_accounts: getSetting('carrier_accounts') || [],
     carrier_preference: getSetting('carrier_preference') || 'cheapest',
@@ -259,6 +267,11 @@ app.put('/api/settings', requireAdmin, wrap((req, res) => {
     setSetting('label_file_type', b.label_file_type);
   }
   if (b.box_tare_lb != null) setSetting('box_tare_lb', Math.max(0, Number(b.box_tare_lb) || 0));
+  if (b.service_fee_per_package != null && b.service_fee_per_package !== '') {
+    const fee = Number(b.service_fee_per_package);
+    if (!Number.isFinite(fee) || fee < 0 || fee > 100) throw bad('Service fee per package must be between $0 and $100.');
+    setSetting('service_fee_per_package', Math.round(fee * 100) / 100);
+  }
   if (b.dunnage_factor != null) setSetting('dunnage_factor', Math.min(3, Math.max(1, Number(b.dunnage_factor) || 1.25)));
   if (Array.isArray(b.carrier_accounts)) setSetting('carrier_accounts', b.carrier_accounts.map(String).slice(0, 20));
   if (b.carrier_account_names && typeof b.carrier_account_names === 'object' && !Array.isArray(b.carrier_account_names)) {
@@ -654,6 +667,7 @@ app.post('/api/shipments/:id/buy', wrap(async (req, res) => {
     },
     shippo_transaction_id: t.transaction_id, carrier: rate.carrier, service: rate.service,
     amount: rate.amount, currency: rate.currency,
+    service_fee: Math.round(serviceFeePerPackage() * Math.max(1, (s.parcels || []).length) * 100) / 100,
     tracking_number: t.tracking_number, tracking_url: t.tracking_url, label_url: t.label_url,
     label_file_type: labelType, tracking_status: 'PRE_TRANSIT', tracking_updated_at: Date.now(),
     verification: { weight_verified: true, dimensions_verified: true, battery_verified: true, by: req.user.username, at: Date.now() },

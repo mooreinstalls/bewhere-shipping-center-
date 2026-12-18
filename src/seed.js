@@ -59,5 +59,6 @@ export const DEFAULT_SETTINGS = {
   box_tare_lb: 0.3, // packaging weight added per box when not using a factory carton
   dunnage_factor: 1.25, // volume slack for mixed-device boxes
   carrier_preference: 'cheapest', // cheapest | ups | fedex
+  service_fee_per_package: 3, // BeWhere's service fee added to each package's price (not charged by Shippo)
   live_purchases_enabled: false, // admin must switch on, and only after a test label succeeded
 };

@@ -109,6 +109,8 @@ for (const sql of [
   'ALTER TABLE shipments ADD COLUMN shipped_at INTEGER',
   // "Clear delay" pressed: stop showing this label as delayed.
   'ALTER TABLE shipments ADD COLUMN delay_cleared_at INTEGER',
+  // Service fee (per package × packages) added on top of the postage, fixed at purchase.
+  'ALTER TABLE shipments ADD COLUMN service_fee REAL',
   // Customs declaration for shipments that cross a border (src/customs.js).
   'ALTER TABLE shipments ADD COLUMN customs TEXT',
   // Customs defaults per device, used to fill in the declaration.
@@ -213,6 +215,7 @@ export function homeStats({ startToday, startWeek, startMonth }) {
   return {
     labels_today: one("SELECT COUNT(*) n FROM shipments WHERE status='purchased' AND purchased_at >= ?", startToday).n,
     labels_week: one("SELECT COUNT(*) n FROM shipments WHERE status='purchased' AND purchased_at >= ?", startWeek).n,
+    fees_month: one("SELECT COALESCE(SUM(service_fee), 0) t FROM shipments WHERE status='purchased' AND test_mode=0 AND purchased_at >= ?", startMonth).t,
     postage_month: one("SELECT COALESCE(SUM(CAST(amount AS REAL)), 0) t FROM shipments WHERE status='purchased' AND test_mode=0 AND purchased_at >= ?", startMonth).t,
     open_quotes: one("SELECT COUNT(*) n FROM shipments WHERE status='quote'").n,
     // Labels that may still be moving (for In transit / Delayed): bought in the last 60 days, not delivered.
