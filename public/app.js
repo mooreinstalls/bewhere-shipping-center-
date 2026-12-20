@@ -1,6 +1,7 @@
 import { arrivalDate, fmtDay } from '/dates.js';
 import { initDeviceList, mountDeviceList } from '/devicelist.js';
 import { setPrefixes, mountPrefixSettings } from '/prefixes.js';
+import { mount3d } from '/pack3d.js';
 import { initRma } from '/rma.js';
 import { mountCustoms } from '/customs.js';
 // BeWhere Shipping Center — front end. Talks only to our own server (/api);
@@ -550,6 +551,14 @@ function renderPackageEditor(root, packages, onChange, rerender) {
   clear(root);
   if (!packages.length) { root.append(el('div', { class: 'empty' }, 'No packages yet.')); return; }
   packages.forEach((p, idx) => {
+    // 3D view of how this package's devices go in the box (drawn when opened, redrawn on changes).
+    const view3d = el('div');
+    let v3 = null;
+    const draw3d = () => { v3?.destroy(); v3 = mount3d(view3d, p, cfg.catalog.devices, el); };
+    const box3d = el('details', { class: 'pack3d-box', ontoggle: () => { if (box3d.open) draw3d(); else { v3?.destroy(); v3 = null; clear(view3d); } } },
+      el('summary', { class: 'small' }, 'Show how to pack it (3D)'), view3d);
+    let t3;
+    const changed3d = () => { if (box3d.open) { clearTimeout(t3); t3 = setTimeout(draw3d, 250); } };
     const numInput = (key, label) => el('label', {}, label, el('input', {
       type: 'number', step: '0.1', min: '0', inputmode: 'decimal', value: p[key] ?? '',
       oninput: (e) => {
@@ -557,6 +566,7 @@ function renderPackageEditor(root, packages, onChange, rerender) {
         if (key === 'weight') p.weight_estimated = false;
         p.source = p.source === 'manual' ? 'manual' : 'override';
         onChange();
+        if (key !== 'weight') changed3d();
       },
     }));
     const options = (p.options || []).map((o, oi) => el('button', {
@@ -577,6 +587,7 @@ function renderPackageEditor(root, packages, onChange, rerender) {
           p.contents = (p.contents || []).filter((x) => x.device !== d.code);
           if (q > 0) p.contents.push({ device: d.code, quantity: q });
           onChange();
+          changed3d();
           head.querySelector('.contents').textContent = `Package ${idx + 1}: ${contentsText(p)}`;
         },
       }));
@@ -592,6 +603,7 @@ function renderPackageEditor(root, packages, onChange, rerender) {
       el('div', { class: 'muted small' }, (p.notes || []).join(' · ')),
       el('div', { class: 'dims' }, numInput('length', 'L (in)'), numInput('width', 'W (in)'), numInput('height', 'H (in)'), numInput('weight', 'Weight (lb)')),
       p.weight_estimated ? el('div', { class: 'est' }, 'Estimated weight — weigh the packed box and enter the real weight.') : null,
+      p.contents?.length ? box3d : null,
       el('details', {}, el('summary', { class: 'small' }, 'Edit contents / save as confirmed packing'),
         contentsEdit,
         el('div', { class: 'row' }, el('button', { onclick: (e) => saveCorrection(e.target, p) }, 'Save as confirmed packing')))));

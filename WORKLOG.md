@@ -69,3 +69,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-20 | — | Serial prefixes in Settings (BSPAC = BeSol+, BSPFC = BeSol+ FirstNet): RMA scans fill in the device; Device list shows and counts types, flags unknown prefixes |
 | 2026-12-20 | — | Serial prefixes: BTPAC, BTPFC, BTWAC, BTWAG, BTWFC, BSPAC422 (Costco Cat Biz 1) added |
 | 2026-12-20 | — | Serial prefix BTPAG = BeTen+ Cat 1 Biz |
+| 2026-12-20 | — | 3D packing view on every package: turnable box with devices in place, layer-by-layer steps |

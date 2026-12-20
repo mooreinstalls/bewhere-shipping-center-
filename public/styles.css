@@ -612,3 +612,23 @@ details.devlist summary { cursor: pointer; font-size: 13px; color: var(--ink-2);
 .devlist-ford-tag { margin-left: 8px; background: #e8f0fe; color: #1a4fa8; }
 .devlist-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .devlist-row .grow { flex: 1 1 260px; min-width: 0; }
+
+/* 3D packing view (pack3d.js) */
+.pack3d-box { margin-top: 8px; }
+.pack3d-box > summary { color: var(--accent); font-weight: 600; cursor: pointer; }
+.pack3d { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; margin-top: 10px; }
+.pack3d-view { position: relative; }
+.pack3d-canvas { width: 100%; height: 320px; display: block; border-radius: 12px; background: linear-gradient(#fbfaf7, #f1ede4); border: 1px solid var(--line); touch-action: none; cursor: grab; }
+.pack3d-canvas:active { cursor: grabbing; }
+.pack3d-hint { margin-top: 4px; }
+.pack3d-hint .linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; min-height: 0; }
+.pack3d-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pack3d-side input[type=range] { width: 100%; }
+.pack3d-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-weight: 600; font-size: 13px; }
+.pack3d-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.pack3d-step { font-size: 12px; color: var(--muted); }
+.pack3d-steps { margin: 0; padding-left: 20px; font-size: 13px; display: grid; gap: 4px; }
+.pack3d-steps li { color: var(--muted); }
+.pack3d-steps li.done { color: var(--ink); }
+.pack3d-note { color: var(--warn); margin: 0; }
+@media (max-width: 760px) { .pack3d { grid-template-columns: 1fr; } .pack3d-canvas { height: 260px; } }
