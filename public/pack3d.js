@@ -1,10 +1,12 @@
 // 3D packing view: shows how a package's devices sit in its box, layer by layer.
 //
-// layoutPackage() works out a position for every device:
-//  - one device type: the same aligned grid the packing calculator counts with
-//    (the orientation that fits the most), filled from the bottom layer up;
-//  - mixed devices: biggest first, each at the lowest free corner it fits.
-// It is a guide, not a guarantee: a confirmed packing done by hand may differ.
+// layoutPackage() works out a position for every device the way they are
+// packed here (and how customers like to open them):
+//  - every device box lies flat, logo up (its biggest side on top);
+//  - each device type keeps to its own neat rows, side by side;
+//  - the bottom layer is filled first, the next layer goes straight on top.
+// When that cannot hold everything, it keeps the logo up where it can and puts
+// a few on their side to fit (fine, and it says how many). It is a guide.
 //
 // mount3d(root, pkg, devices) draws it on a <canvas> (no libraries): drag to
 // turn it, the slider builds it up one layer at a time, with plain-words steps.
@@ -18,64 +20,132 @@ function orientations(l, w, h) {
   return all.filter((o) => { const k = o.join('x'); return seen.has(k) ? false : seen.add(k); });
 }
 const overlap = (a, b) => a.x < b.x + b.l - EPS && b.x < a.x + a.l - EPS && a.y < b.y + b.w - EPS && b.y < a.y + a.w - EPS && a.z < b.z + b.h - EPS && b.z < a.z + a.h - EPS;
+const sides = (d) => [Number(d.length), Number(d.width), Number(d.height)].sort((a, b) => b - a); // [long, mid, thin]
 
-/** How a device lies, from which of its own sides is up. */
-function lying(dev, h) {
-  const dims = [Number(dev.length), Number(dev.width), Number(dev.height)];
-  const sorted = [...dims].sort((a, b) => a - b);
-  if (Math.abs(h - sorted[0]) < EPS) return 'lying flat';
-  if (Math.abs(h - sorted[2]) < EPS) return 'standing on end';
-  return 'on its side';
-}
-
-function gridLayout(box, dev, qty) {
+/**
+ * Neat rows of each type. A row runs along one side of the box, stacked as high
+ * as the box allows; rows sit side by side across the other side, each type
+ * together. As many rows as possible lie flat (logo up); when the box needs it,
+ * the rest of that type go in rows on their side next to them.
+ * Tries rows along the length and along the width and keeps the plan with the
+ * most logos up, then the lowest stacks, then the least room used.
+ */
+function rowLayout(box, groups) {
   let best = null;
-  for (const [l, w, h] of orientations(Number(dev.length), Number(dev.width), Number(dev.height))) {
-    const nx = Math.floor(box.l / l + EPS); const ny = Math.floor(box.w / w + EPS); const nz = Math.floor(box.h / h + EPS);
-    const cap = nx * ny * nz;
-    if (!cap) continue;
-    // Most that fit; then fewest layers (fuller bottom layer); then flattest.
-    const layers = Math.ceil(Math.min(qty, cap) / (nx * ny));
-    if (!best || cap > best.cap || (cap === best.cap && (layers < best.layers || (layers === best.layers && h < best.h)))) best = { l, w, h, nx, ny, nz, cap, layers };
+  for (const along of ['l', 'w']) {
+    const runLen = along === 'l' ? box.l : box.w;
+    const across = along === 'l' ? box.w : box.l;
+    // Every way one type can fill its rows: { width, flat, high, rows: [{u,v,h,perLevel,levels,flat,count}] }.
+    const perType = groups.map((g) => {
+      const thin = sides(g.dev)[2];
+      const ors = orientations(Number(g.dev.length), Number(g.dev.width), Number(g.dev.height)).map(([u, v, h]) => {
+        const perLevel = Math.floor(runLen / u + EPS); const levels = Math.floor(box.h / h + EPS);
+        return { u, v, h, perLevel, levels, per: perLevel * levels, flat: Math.abs(h - thin) < EPS };
+      }).filter((o) => o.per > 0);
+      const flats = ors.filter((o) => o.flat); const others = ors.filter((o) => !o.flat);
+      const opts = [];
+      const rowsOf = (o, n) => { // n devices in rows of o, bottom level of every row first
+        const rows = Math.ceil(n / o.per); const high = Math.ceil(n / (rows * o.perLevel));
+        return { rows, high };
+      };
+      for (const f of flats) {
+        // All flat.
+        const a = rowsOf(f, g.q);
+        opts.push({ width: a.rows * f.v, flat: g.q, high: a.high, parts: [{ o: f, n: g.q, ...a }] });
+        // k flat rows, the rest on their side.
+        for (const o of others) {
+          for (let k = 1; k * f.per < g.q; k++) {
+            const nf = k * f.per; const b = rowsOf(o, g.q - nf); const fa = rowsOf(f, nf);
+            opts.push({ width: k * f.v + b.rows * o.v, flat: nf, high: Math.max(fa.high * f.h, b.high * o.h) / f.h, parts: [{ o: f, n: nf, ...fa }, { o, n: g.q - nf, ...b }] });
+          }
+        }
+      }
+      for (const o of others) { const a = rowsOf(o, g.q); opts.push({ width: a.rows * o.v, flat: 0, high: a.high, parts: [{ o, n: g.q, ...a }] }); }
+      return opts;
+    });
+    if (perType.some((o) => !o.length)) continue;
+    // Best combination (few types, so try them all; cap the work).
+    let pick = null; let tries = 0;
+    const walk = (t, chosen, width) => {
+      if (width > across + EPS || tries > 20000) return;
+      if (t === perType.length) {
+        tries++;
+        const flat = chosen.reduce((s, c) => s + c.flat, 0); const high = Math.max(...chosen.map((c) => c.high));
+        const score = [-flat, high, width];
+        if (!pick || lexLess(score, pick.score)) pick = { chosen: [...chosen], score };
+        return;
+      }
+      for (const o of perType[t]) { chosen.push(o); walk(t + 1, chosen, width + o.width); chosen.pop(); }
+    };
+    walk(0, [], 0);
+    if (!pick) continue;
+    // Spare room: an extra row for a type when that lowers its stack.
+    let used = pick.score[2];
+    for (const c of pick.chosen) for (const pt of c.parts) {
+      while (pt.high > 1 && used + pt.o.v <= across + EPS) {
+        const rows = pt.rows + 1; const high = Math.ceil(pt.n / (rows * pt.o.perLevel));
+        if (high >= pt.high) break;
+        Object.assign(pt, { rows, high }); used += pt.o.v;
+      }
+    }
+    const flatAll = pick.chosen.reduce((s, c) => s + c.flat, 0);
+    const maxH = Math.max(...pick.chosen.flatMap((c) => c.parts.map((pt) => pt.high * pt.o.h)));
+    const score = [-flatAll, maxH, used];
+    if (!best || lexLess(score, best.score)) best = { along, chosen: pick.chosen, score };
   }
-  if (!best || best.cap < qty) return null;
-  const placed = [];
-  for (let i = 0; i < qty; i++) {
-    const per = best.nx * best.ny;
-    const z = Math.floor(i / per); const r = i % per;
-    placed.push({ device: dev.code, x: (r % best.nx) * best.l, y: Math.floor(r / best.nx) * best.w, z: z * best.h, l: best.l, w: best.w, h: best.h });
-  }
+  if (!best) return null;
+  const placed = []; let offset = 0; let rowId = 0;
+  best.chosen.forEach((c, t) => {
+    for (const pt of c.parts) {
+      const { o } = pt; let n = 0;
+      for (let lv = 0; lv < pt.high && n < pt.n; lv++) {
+        for (let r = 0; r < pt.rows && n < pt.n; r++) {
+          for (let i = 0; i < o.perLevel && n < pt.n; i++, n++) {
+            const runPos = i * o.u; const acrossPos = offset + r * o.v;
+            const base = { device: groups[t].dev.code, z: lv * o.h, h: o.h, level: lv, row: `${t}-${rowId + r}`, flat: o.flat };
+            placed.push(best.along === 'l' ? { ...base, x: runPos, y: acrossPos, l: o.u, w: o.v } : { ...base, x: acrossPos, y: runPos, l: o.v, w: o.u });
+          }
+        }
+      }
+      offset += pt.rows * o.v; rowId += pt.rows;
+    }
+  });
   return placed;
 }
 
 const lexLess = (a, b) => { for (let i = 0; i < a.length; i++) { if (a[i] < b[i] - EPS) return true; if (a[i] > b[i] + EPS) return false; } return false; };
 
-function pointLayout(box, list) {
+/** Fallback: biggest first, each at the lowest free corner; flatOnly keeps every logo up. */
+function pointLayout(box, list, flatOnly) {
   const placed = []; let points = [{ x: 0, y: 0, z: 0 }]; let unplaced = 0;
   for (const dev of list) {
     let pick = null;
+    const thin = sides(dev)[2];
     for (const p of points) {
       for (const [l, w, h] of orientations(Number(dev.length), Number(dev.width), Number(dev.height))) {
+        if (flatOnly && Math.abs(h - thin) > EPS) continue;
         const c = { x: p.x, y: p.y, z: p.z, l, w, h };
         if (c.x + l > box.l + EPS || c.y + w > box.w + EPS || c.z + h > box.h + EPS) continue;
         if (placed.some((q) => overlap(c, q))) continue;
-        // Lowest, then back, then left; flattest orientation first.
-        const key = [c.z, c.y, c.x, h];
+        const key = [c.z, h, c.y, c.x];
         if (!pick || lexLess(key, pick.key)) pick = { c, key };
       }
     }
     if (!pick) { unplaced++; continue; }
-    const c = { device: dev.code, ...pick.c };
+    const c = { device: dev.code, ...pick.c, flat: Math.abs(pick.c.h - thin) < EPS };
     placed.push(c);
     points = points.filter((p) => !(p.x >= c.x - EPS && p.x < c.x + c.l - EPS && p.y >= c.y - EPS && p.y < c.y + c.w - EPS && p.z >= c.z - EPS && p.z < c.z + c.h - EPS));
     points.push({ x: c.x + c.l, y: c.y, z: c.z }, { x: c.x, y: c.y + c.w, z: c.z }, { x: c.x, y: c.y, z: c.z + c.h });
   }
+  // Levels by height in the box, for the layer slider.
+  const zs = [...new Set(placed.map((p) => Math.round(p.z * 1000) / 1000))].sort((a, b) => a - b);
+  for (const p of placed) p.level = zs.indexOf(Math.round(p.z * 1000) / 1000);
   return { placed, unplaced };
 }
 
 /**
  * pkg: { length, width, height, contents: [{ device, quantity }] }; devices: catalog devices.
- * → { box: {l,w,h}, placed: [{device,x,y,z,l,w,h}], unplaced, missing: [codes without sizes] }
+ * → { box: {l,w,h}, placed: [{device,x,y,z,l,w,h,level,flat}], unplaced, missing, neat, allFlat }
  */
 export function layoutPackage(pkg, devices) {
   const box = { l: Number(pkg.length), w: Number(pkg.width), h: Number(pkg.height) };
@@ -86,39 +156,68 @@ export function layoutPackage(pkg, devices) {
     const q = Math.floor(Number(c.quantity)) || 0;
     if (!q) continue;
     if (!d || !(Number(d.length) > 0 && Number(d.width) > 0 && Number(d.height) > 0)) { missing.push(c.device); continue; }
-    groups.push({ dev: d, q });
+    const g = groups.find((x) => x.dev.code === d.code);
+    if (g) g.q += q; else groups.push({ dev: d, q });
   }
-  if (!(box.l > 0 && box.w > 0 && box.h > 0) || !groups.length) return { box, placed: [], unplaced: 0, missing };
-  if (groups.length === 1) {
-    const g = gridLayout(box, groups[0].dev, groups[0].q);
-    if (g) return { box, placed: g, unplaced: 0, missing };
-  }
-  const list = groups.sort((a, b) => b.dev.length * b.dev.width * b.dev.height - a.dev.length * a.dev.width * a.dev.height)
-    .flatMap((g) => Array(g.q).fill(g.dev));
-  return { box, ...pointLayout(box, list), missing };
+  const empty = { box, placed: [], unplaced: 0, missing, neat: true, allFlat: true };
+  if (!(box.l > 0 && box.w > 0 && box.h > 0) || !groups.length) return empty;
+  // Biggest device first (it goes in the first rows).
+  groups.sort((a, b) => sides(b.dev)[0] * sides(b.dev)[1] - sides(a.dev)[0] * sides(a.dev)[1]);
+  const rows = rowLayout(box, groups);
+  if (rows) return { box, placed: rows, unplaced: 0, missing, neat: true, allFlat: rows.every((p) => p.flat) };
+  const list = groups.flatMap((g) => Array(g.q).fill(g.dev));
+  const flat = pointLayout(box, list, true);
+  if (!flat.unplaced) return { box, ...flat, missing, neat: false, allFlat: true };
+  const any = pointLayout(box, list, false);
+  const r = any.unplaced < flat.unplaced ? any : flat;
+  return { box, ...r, missing, neat: false, allFlat: r.placed.every((p) => p.flat) };
 }
 
 /** Layers bottom to top, each with what goes in it in plain words. */
-export function layerSteps(layout, devices) {
-  const byCode = Object.fromEntries((devices || []).map((d) => [d.code, d]));
-  const zs = [...new Set(layout.placed.map((p) => Math.round(p.z * 1000) / 1000))].sort((a, b) => a - b);
-  return zs.map((z, i) => {
-    const items = layout.placed.filter((p) => Math.abs(p.z - z) < 1e-3);
-    const groups = new Map();
+export function layerSteps(layout) {
+  const levels = [...new Set(layout.placed.map((p) => p.level ?? 0))].sort((a, b) => a - b);
+  return levels.map((lv, i) => {
+    const items = layout.placed.filter((p) => (p.level ?? 0) === lv);
+    const byType = new Map();
     for (const p of items) {
-      const k = `${p.device}|${p.l}|${p.w}|${p.h}`;
-      if (!groups.has(k)) groups.set(k, { p, n: 0, xs: new Set(), ys: new Set() });
-      const g = groups.get(k); g.n++; g.xs.add(p.x); g.ys.add(p.y);
+      if (!byType.has(p.device)) byType.set(p.device, { n: 0, rows: new Map(), flat: true });
+      const g = byType.get(p.device); g.n++; g.flat = g.flat && p.flat;
+      if (p.row != null) g.rows.set(p.row, (g.rows.get(p.row) || 0) + 1);
     }
-    const parts = [...groups.values()].map(({ p, n, xs, ys }) => {
-      const grid = xs.size * ys.size === n && n > 1 ? ` (${xs.size} across × ${ys.size} deep)` : '';
-      return `${n} ${p.device}${grid}, ${lying(byCode[p.device] || p, p.h)}`;
+    const parts = [...byType].map(([code, g]) => {
+      const counts = [...g.rows.values()];
+      const rowTxt = counts.length ? (counts.length === 1 ? `1 row of ${counts[0]}` : counts.every((c) => c === counts[0]) ? `${counts.length} rows of ${counts[0]}` : `${counts.length} rows`) : '';
+      return `${g.n} ${code}${rowTxt ? ` (${rowTxt})` : ''}${g.flat ? '' : ', some on their side'}`;
     });
-    return { z, index: i, count: items.length, text: `${i === 0 ? 'Bottom layer' : `Layer ${i + 1}`}: ${parts.join(' + ')}` };
+    const allFlat = [...byType.values()].every((g) => g.flat);
+    return { level: lv, index: i, count: items.length, text: `${i === 0 ? 'Bottom layer' : `Layer ${i + 1}, on top`}: ${parts.join(' + ')}${allFlat ? ', logo up' : ''}` };
   });
 }
 
 // ---------- drawing ----------
+/**
+ * Far to near for boxes that do not overlap: one is behind another when they are
+ * apart along an axis and it is on the far side (dir: how depth grows along x, y, z).
+ * Picks, each time, a box with nothing left behind it.
+ */
+function drawOrder(items, dir) {
+  const lo = (p) => [p.x, p.y, p.z]; const hi = (p) => [p.x + p.l, p.y + p.w, p.z + p.h];
+  const behind = (a, b) => { // a must be drawn before b
+    for (let k = 0; k < 3; k++) {
+      if (Math.abs(dir[k]) < 1e-9) continue;
+      if (hi(a)[k] <= lo(b)[k] + EPS) return dir[k] > 0 ? false : true; // a on the low side
+      if (hi(b)[k] <= lo(a)[k] + EPS) return dir[k] > 0;
+    }
+    return false;
+  };
+  const left = [...items]; const out = [];
+  while (left.length) {
+    let i = left.findIndex((a) => !left.some((b) => b !== a && behind(b, a)));
+    if (i < 0) i = 0; // a cycle (should not happen): draw something
+    out.push(left.splice(i, 1)[0]);
+  }
+  return out;
+}
 const shade = (hex, f) => {
   const n = parseInt(hex.slice(1), 16);
   const c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.max(0, Math.min(255, Math.round(v * f))));
@@ -128,16 +227,19 @@ const shade = (hex, f) => {
 /** Draw the package into `root`. el = the app's element helper. Returns { destroy }. */
 export function mount3d(root, pkg, devices, el) {
   const layout = layoutPackage(pkg, devices);
-  const steps = layerSteps(layout, devices);
+  const steps = layerSteps(layout);
   const codes = [...new Set(layout.placed.map((p) => p.device))];
   const color = Object.fromEntries(codes.map((c, i) => [c, COLORS[i % COLORS.length]]));
   const canvas = el('canvas', { class: 'pack3d-canvas', role: 'img', 'aria-label': 'Packing view of the box and devices. Drag to turn it.' });
   const slider = el('input', { type: 'range', min: '1', max: String(Math.max(1, steps.length)), value: String(Math.max(1, steps.length)), 'aria-label': 'Layers shown' });
   const stepText = el('div', { class: 'pack3d-step' });
   const list = el('ol', { class: 'pack3d-steps' }, steps.map((s) => el('li', {}, s.text)));
-  const legend = el('div', { class: 'pack3d-legend' }, codes.map((c) => { const sw = el('i'); sw.style.background = color[c]; return el('span', {}, sw, c); }));
+  const legend = el('div', { class: 'pack3d-legend' }, el('span', { class: 'muted' }, el('b', { class: 'pack3d-logo' }), 'logo'), codes.map((c) => { const sw = el('i'); sw.style.background = color[c]; return el('span', {}, sw, c); }));
   const notes = [];
   if (layout.missing.length) notes.push(`No size saved for ${[...new Set(layout.missing)].join(', ')} (Settings → Devices), so ${layout.missing.length === 1 ? 'it is' : 'they are'} not drawn.`);
+  const onSide = layout.placed.filter((p) => !p.flat).length;
+  const info = onSide ? `Logo up where it fits; ${onSide} on ${onSide === 1 ? 'its' : 'their'} side to fit this box.` : '';
+  if (!onSide && layout.placed.length && !layout.neat) notes.push('Logo up, but the types could not each keep to their own rows in this box.');
   if (layout.unplaced) notes.push(`${layout.unplaced} device${layout.unplaced === 1 ? '' : 's'} did not fit in this simple layout. The box may still work packed by hand; check it.`);
   if (!layout.placed.length && !notes.length) notes.push('Enter the box size and what goes in it to see the packing.');
   root.replaceChildren(
@@ -149,6 +251,7 @@ export function mount3d(root, pkg, devices, el) {
         steps.length > 1 ? el('label', { class: 'small' }, 'Build it up one layer at a time', slider) : '',
         stepText,
         steps.length ? list : '',
+        info ? el('p', { class: 'small muted' }, info) : '',
         ...notes.map((n) => el('p', { class: 'small pack3d-note' }, n)),
         el('p', { class: 'small muted' }, `Box ${layout.box.l} × ${layout.box.w} × ${layout.box.h} in (L × W × H). A guide: a confirmed packing may be done differently.`))));
 
@@ -163,8 +266,8 @@ export function mount3d(root, pkg, devices, el) {
     const { l, w, h } = layout.box;
     if (!(l > 0 && w > 0 && h > 0)) return;
     const shown = Number(slider.value);
-    const maxZ = steps[shown - 1]?.z ?? Infinity;
-    const items = layout.placed.filter((p) => p.z <= maxZ + 1e-3);
+    const maxLevel = steps[shown - 1]?.level ?? Infinity;
+    const items = layout.placed.filter((p) => (p.level ?? 0) <= maxLevel);
     // Centre the box, turn it (yaw round the vertical, then pitch), project.
     const cy = Math.cos(yaw); const sy = Math.sin(yaw); const cp = Math.cos(pitch); const sp = Math.sin(pitch);
     const rot = (x, y, z) => {
@@ -188,7 +291,7 @@ export function mount3d(root, pkg, devices, el) {
     const centerD = boxC.reduce((s, c) => s + c.d, 0) / 8;
     for (const e of edges) if (mid(e) >= centerD - EPS) line(boxC[e[0]], boxC[e[1]], 'rgba(120,90,40,.45)');
     // Devices, far to near; each face drawn if it faces the viewer.
-    const order = items.map((c) => ({ c, d: P(c.x + c.l / 2, c.y + c.w / 2, c.z + c.h / 2).d })).sort((a, b) => b.d - a.d);
+    const order = drawOrder(items, [sy * cp, cy * cp, -sp]).map((c) => ({ c }));
     for (const { c } of order) {
       const pts = corners(c);
       const faces = FACES.map(([a, b, cc, d, f]) => ({ q: [pts[a], pts[b], pts[cc], pts[d]], f }))
@@ -198,6 +301,12 @@ export function mount3d(root, pkg, devices, el) {
         ctx.beginPath(); q.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath();
         ctx.fillStyle = shade(color[c.device], f); ctx.fill();
         ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 0.8; ctx.stroke();
+      }
+      // Logo on the top of a box lying flat: a dark bar along its long side.
+      if (c.flat) {
+        const cx = c.x + c.l / 2; const cyy = c.y + c.w / 2; const top = c.z + c.h;
+        const [a1, b1] = c.l >= c.w ? [P(cx - c.l * 0.28, cyy, top), P(cx + c.l * 0.28, cyy, top)] : [P(cx, cyy - c.w * 0.28, top), P(cx, cyy + c.w * 0.28, top)];
+        line(a1, b1, 'rgba(20,20,30,.55)', Math.max(1.5, scale * 0.35));
       }
     }
     // Near edges of the box on top.

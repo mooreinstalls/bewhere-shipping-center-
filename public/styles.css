@@ -632,3 +632,4 @@ details.devlist summary { cursor: pointer; font-size: 13px; color: var(--ink-2);
 .pack3d-steps li.done { color: var(--ink); }
 .pack3d-note { color: var(--warn); margin: 0; }
 @media (max-width: 760px) { .pack3d { grid-template-columns: 1fr; } .pack3d-canvas { height: 260px; } }
+.pack3d-legend .pack3d-logo { display: inline-block; width: 16px; height: 3px; border-radius: 2px; background: rgba(20,20,30,.55); margin-right: 6px; vertical-align: 3px; }

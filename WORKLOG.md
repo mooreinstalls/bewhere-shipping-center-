@@ -70,3 +70,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-20 | — | Serial prefixes: BTPAC, BTPFC, BTWAC, BTWAG, BTWFC, BSPAC422 (Costco Cat Biz 1) added |
 | 2026-12-20 | — | Serial prefix BTPAG = BeTen+ Cat 1 Biz |
 | 2026-12-20 | — | 3D packing view on every package: turnable box with devices in place, layer-by-layer steps |
+| 2026-12-20 | — | 3D packing: logo up where possible, each type in its own rows, a few on their side when needed; logo bar drawn; drawing order fixed |
