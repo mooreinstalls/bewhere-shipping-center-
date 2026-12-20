@@ -6,6 +6,13 @@ import { cleanPrefixes } from '../src/prefixes.js';
 test('serial prefixes name the device', () => {
   assert.equal(deviceFromSerial('BSPAC41253129333167'), 'BeSol+');
   assert.equal(deviceFromSerial('bspfc41261429388518'), 'BeSol+ FirstNet');
+  assert.equal(deviceFromSerial('BSPAC42212345678'), 'BeSol+ Cat Biz 1 (only for Costco new orders)'); // longer prefix wins
+  assert.equal(deviceFromSerial('BSPAC42112345678'), 'BeSol+');
+  assert.equal(deviceFromSerial('BTPAC1'), 'BeTen+');
+  assert.equal(deviceFromSerial('BTPFC1'), 'BeTen+ FirstNet');
+  assert.equal(deviceFromSerial('BTWAC1'), 'BeWired+');
+  assert.equal(deviceFromSerial('BTWAG1'), 'BeWired+ High Powered');
+  assert.equal(deviceFromSerial('BTWFC1'), 'BeWired+ FirstNet');
   assert.equal(deviceFromSerial('XYZ123'), '');
   assert.equal(deviceFromSerial(''), '');
 });

@@ -1,5 +1,5 @@
 // Serial prefixes: what the start of a BeWhere serial number means
-// (BSPAC… = BeSol+, BSPFC… = BeSol+ FirstNet). Admins add more in
+// (BSPAC… = BeSol+, BSPAC422… = BeSol+ Cat Biz 1, BTPAC… = BeTen+ …). Admins add more in
 // Settings → Serial prefixes. Used by the server too (src/prefixes.js).
 //
 // The browser keeps the current list here: app.js calls setPrefixes() with the
@@ -7,7 +7,13 @@
 
 export const DEFAULT_PREFIXES = [
   { prefix: 'BSPAC', meaning: 'BeSol+' },
+  { prefix: 'BSPAC422', meaning: 'BeSol+ Cat Biz 1 (only for Costco new orders)' },
   { prefix: 'BSPFC', meaning: 'BeSol+ FirstNet' },
+  { prefix: 'BTPAC', meaning: 'BeTen+' },
+  { prefix: 'BTPFC', meaning: 'BeTen+ FirstNet' },
+  { prefix: 'BTWAC', meaning: 'BeWired+' },
+  { prefix: 'BTWAG', meaning: 'BeWired+ High Powered' },
+  { prefix: 'BTWFC', meaning: 'BeWired+ FirstNet' },
 ];
 
 let current = DEFAULT_PREFIXES;
