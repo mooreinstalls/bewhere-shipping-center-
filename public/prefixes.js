@@ -11,7 +11,7 @@ export const DEFAULT_PREFIXES = [
   { prefix: 'BSPFC', meaning: 'BeSol+ FirstNet' },
   { prefix: 'BTPAC', meaning: 'BeTen+' },
   { prefix: 'BTPFC', meaning: 'BeTen+ FirstNet' },
-  { prefix: 'BTPAG', meaning: 'BeTen+ Cat Biz 1' },
+  { prefix: 'BTPAG', meaning: 'BeTen+ Cat 1 Biz' },
   { prefix: 'BTWAC', meaning: 'BeWired+' },
   { prefix: 'BTWAG', meaning: 'BeWired+ High Powered' },
   { prefix: 'BTWFC', meaning: 'BeWired+ FirstNet' },
