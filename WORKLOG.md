@@ -68,3 +68,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-20 | — | Device list: customer name no longer in the file name; Ford customer box on each list, with a Ford / Not Ford filter |
 | 2026-12-20 | — | Serial prefixes in Settings (BSPAC = BeSol+, BSPFC = BeSol+ FirstNet): RMA scans fill in the device; Device list shows and counts types, flags unknown prefixes |
 | 2026-12-20 | — | Serial prefixes: BTPAC, BTPFC, BTWAC, BTWAG, BTWFC, BSPAC422 (Costco Cat Biz 1) added |
+| 2026-12-20 | — | Serial prefix BTPAG = BeTen+ Cat Biz 1 |

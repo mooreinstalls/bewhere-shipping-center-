@@ -10,6 +10,7 @@ test('serial prefixes name the device', () => {
   assert.equal(deviceFromSerial('BSPAC42112345678'), 'BeSol+');
   assert.equal(deviceFromSerial('BTPAC1'), 'BeTen+');
   assert.equal(deviceFromSerial('BTPFC1'), 'BeTen+ FirstNet');
+  assert.equal(deviceFromSerial('BTPAG1'), 'BeTen+ Cat Biz 1');
   assert.equal(deviceFromSerial('BTWAC1'), 'BeWired+');
   assert.equal(deviceFromSerial('BTWAG1'), 'BeWired+ High Powered');
   assert.equal(deviceFromSerial('BTWFC1'), 'BeWired+ FirstNet');
