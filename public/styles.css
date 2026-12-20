@@ -602,3 +602,9 @@ details.devlist summary { cursor: pointer; font-size: 13px; color: var(--ink-2);
 .dstate.wait { background: #f1f0f5; color: #6b6880; }
 .amt { text-align: right; }
 .fee-note { font-size: 11px; font-weight: 400; color: var(--muted, #6b7280); white-space: nowrap; }
+
+/* Device list tab: saved lists */
+.devlist-saved { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 16px; }
+.devlist-saved .search { margin: 8px 0 12px; }
+.devlist-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.devlist-row .grow { flex: 1 1 260px; min-width: 0; }

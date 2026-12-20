@@ -64,3 +64,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-17 | — | RMAs: tap the Received step to change its date; "Received on" date sits beside the steps |
 | 2026-12-17 | 1:11 PM | Ship date moved to the top-right corner of the Rates card, smaller. |
 | 2026-12-18 | 11:57 AM | Service fee: $3 per package added on top of postage (rates, quotes, buy confirm, label card, History, summary); fixed at purchase; Home shows Service fees this month; amount set in Settings. Shippo is still charged postage only. |
+| 2026-12-20 | — | Device list tab: Customer name (remembered, starts as Ford) in the file name; lists saved with Order # and customer, searchable by serial / ID / SIM |

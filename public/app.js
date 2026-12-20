@@ -79,7 +79,7 @@ const calc = { qty: {}, mode: 'auto', packages: [] };
 
 // ======================= DEVICE LIST (module: /devicelist.js) =======================
 const devHelpers = { $, el, clear, msg, table, busy, api, toast };
-const devicesTab = initDeviceList(devHelpers, { woFallback: () => $('#orderNumber').value });
+const devicesTab = initDeviceList(devHelpers, { woFallback: () => $('#orderNumber').value, isAdmin: () => cfg?.user?.role === 'admin' });
 // Customs (own module): shown when the package crosses a border.
 const shipFromCountry = () => {
   const sf = ship.shipFrom || {};
@@ -280,7 +280,7 @@ function showTab(name) {
   if (name === 'customers') loadCustomers();
   if (name === 'history') loadHistory();
   if (name === 'rma') rmaTab.load();
-  if (name === 'devices') { devicesTab.prefill(); setTimeout(() => devicesTab.focus(), 0); }
+  if (name === 'devices') { devicesTab.prefill(); devicesTab.loadSaved(); setTimeout(() => devicesTab.focus(), 0); }
   if (name === 'settings') renderSettings();
   window.scrollTo(0, 0);
 }
