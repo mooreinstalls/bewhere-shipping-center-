@@ -71,3 +71,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-20 | — | Serial prefix BTPAG = BeTen+ Cat 1 Biz |
 | 2026-12-20 | — | 3D packing view on every package: turnable box with devices in place, layer-by-layer steps |
 | 2026-12-20 | — | 3D packing: logo up where possible, each type in its own rows, a few on their side when needed; logo bar drawn; drawing order fixed |
+| 2026-12-20 | — | BeWired+ device added (6 × 4.5 × 2.25 in, 0.75 lb), also to the existing database once |

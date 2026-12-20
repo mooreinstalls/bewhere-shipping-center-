@@ -19,12 +19,19 @@ export const DEFAULT_ADDRESSES = {
   },
 };
 
-// Dimensions in inches, weight in lb.
+// BeWired+ (measured Dec 2026: 6 × 4.5 × 2.25 in, 0.75 lb, logo on the big face).
+// Added to existing databases once by db.js if no device has that name.
+export const BEWIRED = { code: 'BeWired+', length: 6, width: 4.5, height: 2.25, weight: 0.75,
+  aliases: ['BeWired', 'BeWired+', 'Be Wired', 'Be Wired+', 'B4 BeWired+', 'B4 BeWired', 'BeWired+ High Powered', 'BeWired+ FirstNet'] };
+
+// Dimensions in inches, weight in lb. Every device box has its logo on its
+// biggest face (the 3D packing view lays them flat, logo up).
 export const DEFAULT_DEVICES = [
   { code: 'BeMini', length: 3.5, width: 3.5, height: 1.5, weight: 0.25, aliases: ['Be Mini', 'BeMini'] },
   { code: 'BeSol+', length: 6, width: 4.5, height: 2.5, weight: 0.8, aliases: ['BeSol', 'BeSol+', 'Be Sol+', 'B4 BeSol+', 'B4 BeSol'] },
   { code: 'BeTen', length: 6, width: 2.75, height: 1.7, weight: 0.5, aliases: ['BeTen', 'BeTen+', 'Be Ten', 'B4 BeTen+', 'B4 BeTen'] },
   { code: 'BeBat', length: 4.75, width: 4, height: 1, weight: 0.45, aliases: ['BeBat', 'Be Bat'] },
+  BEWIRED,
 ];
 
 // Factory cartons. weight null = TBD (the app computes an estimate and

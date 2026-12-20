@@ -5,6 +5,7 @@ import { deliveryState } from '../public/dates.js';
 import {
   DEFAULT_ADDRESSES, DEFAULT_DEVICES, DEFAULT_CARTONS, DEFAULT_BOXES,
   DEFAULT_RULES, DEFAULT_SETTINGS,
+  BEWIRED,
 } from './seed.js';
 
 const DATA_DIR = process.env.DATA_DIR || path.resolve('data');
@@ -157,6 +158,17 @@ function seed() {
   }
 }
 seed();
+// Devices added after a database was first set up: once each, only when no
+// device already has that name or alias (anything edited in Settings stays).
+for (const d of [BEWIRED]) {
+  const key = `added_device.${d.code}`;
+  if (getSetting(key)) continue;
+  const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9+]/g, '');
+  const taken = db.prepare('SELECT code, aliases FROM devices').all()
+    .some((r) => norm(r.code) === norm(d.code) || JSON.parse(r.aliases || '[]').some((a) => norm(a) === norm(d.code)));
+  if (!taken) db.prepare('INSERT INTO devices(code,length,width,height,weight,aliases) VALUES(?,?,?,?,?,?)').run(d.code, d.length, d.width, d.height, d.weight, JSON.stringify(d.aliases));
+  setSetting(key, true);
+}
 
 // ---------- catalog helpers ----------
 export function listDevices() {
