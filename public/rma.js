@@ -14,6 +14,8 @@
 //   trackLine(status, at)     → plain-words tracking line
 //   onCount(n)                → open RMA count for the menu badge
 
+import { deviceFromSerial, getPrefixes } from './prefixes.js';
+
 // Steps: Received → Inspected → Sent to BeWhere → Closed. "Not arrived yet"
 // and "Ivan helping" are tags beside them, switched on and off.
 const STAGES = ['received', 'inspected', 'reported', 'closed'];
@@ -392,7 +394,8 @@ export function initRma(h, hooks) {
       let added = 0; const dup = [];
       for (const sn of list) {
         if (items.some((i) => i.serial.toUpperCase() === sn.toUpperCase())) { dup.push(sn); continue; }
-        items.push({ serial: sn, device: scanDevice.value, result: '', finding: '' }); added++;
+        // The serial's prefix says what it is (Settings → Serial prefixes); else the picked type.
+        items.push({ serial: sn, device: deviceFromSerial(sn) || scanDevice.value, result: '', finding: '' }); added++;
       }
       renderItems();
       scanMsg.textContent = [added ? `Added ${plural(added, 'device')}.` : '', dup.length ? `Already scanned: ${dup.join(', ')}` : ''].filter(Boolean).join(' ');
@@ -495,7 +498,7 @@ export function initRma(h, hooks) {
       scanMsg,
       el('div', { class: 'rma-count' }, countEl),
       itemsBox,
-      el('datalist', { id: devList }, hooks.devices().map((d) => el('option', { value: d }))),
+      el('datalist', { id: devList }, [...new Set([...hooks.devices(), ...getPrefixes().map((p) => p.meaning)])].map((d) => el('option', { value: d }))),
       el('datalist', { id: resList }, ['Won\'t power on', 'Not reporting', 'No GPS fix', 'Battery won\'t charge', 'Cracked case', 'Water damage', 'Works normally'].map((d) => el('option', { value: d }))),
       el('h3', {}, 'Customer'), picker,
       el('div', { class: 'grid' },

@@ -7,6 +7,8 @@ import { isSheet, isOldXls, readSheetTabs } from './sheet.js';
 import { makeXlsx } from './xlsxwrite.js';
 import { db, getShipment, updateShipment } from './db.js';
 import { requireAdmin } from './auth.js';
+import { typeSummary } from '../public/prefixes.js';
+import { serialPrefixes } from './prefixes.js';
 
 // Device lists made on the Device list tab, kept with their Order # and customer
 // so they can be found again (also by a device's ID, serial or SIM).
@@ -119,6 +121,8 @@ const savedRow = (r, full) => {
   const out = { id: r.id, wo: r.wo, customer: r.customer, ford: !!r.ford, file_name: r.file_name, created_at: r.created_at, created_by: r.created_by, updated_at: r.updated_at, updated_by: r.updated_by };
   const rows = JSON.parse(r.rows || '[]');
   out.count = rows.length;
+  const sIdx = JSON.parse(r.columns || '[]').indexOf('Serial Number');
+  if (sIdx >= 0) out.types = typeSummary(rows.map((x) => x[sIdx]), serialPrefixes());
   if (full) Object.assign(out, { columns: JSON.parse(r.columns || '[]'), rows });
   return out;
 };

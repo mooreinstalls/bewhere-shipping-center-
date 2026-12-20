@@ -18,6 +18,7 @@ import { parseLabeled, extractWithAI, finalize, aiAvailable, REQUIRED_ADDRESS_FI
 import { extractText, getDocumentProxy } from 'unpdf';
 import { isSheet, isOldXls, sheetToText } from './src/sheet.js';
 import { deviceListRouter, cleanDeviceList } from './src/devicelist.js';
+import { prefixRouter, serialPrefixes } from './src/prefixes.js';
 import { rmaRouter } from './src/rma.js';
 import { cleanCustoms, customsWarnings, shippoCustoms, needsCustoms } from './src/customs.js';
 
@@ -235,6 +236,7 @@ function settingsPayload() {
     carrier_accounts: getSetting('carrier_accounts') || [],
     carrier_preference: getSetting('carrier_preference') || 'cheapest',
     live_purchases_enabled: !!getSetting('live_purchases_enabled'),
+    serial_prefixes: serialPrefixes(),
     test_labels_purchased: testLabelsPurchased(), test_label_passed: testLabelPassed(),
     catalog: catalog(),
   };
@@ -514,6 +516,7 @@ app.post('/api/extract', upload.array('files', 12), wrap(async (req, res) => {
 
 // ---------- device list (own module: src/devicelist.js) ----------
 app.use('/api', deviceListRouter);
+app.use('/api', prefixRouter);
 app.use('/api', rmaRouter);
 
 // ---------- packing ----------

@@ -1,5 +1,6 @@
 import { arrivalDate, fmtDay } from '/dates.js';
 import { initDeviceList, mountDeviceList } from '/devicelist.js';
+import { setPrefixes, mountPrefixSettings } from '/prefixes.js';
 import { initRma } from '/rma.js';
 import { mountCustoms } from '/customs.js';
 // BeWhere Shipping Center — front end. Talks only to our own server (/api);
@@ -216,6 +217,7 @@ async function start() {
     return;
   }
   cfg = await api('GET', '/api/config');
+  setPrefixes(cfg.serial_prefixes);
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
   renderMode();
@@ -1189,6 +1191,7 @@ const readAddr = (root) => Object.fromEntries(ADDRESS_FIELDS.map((f) => [f, $(`[
 
 async function renderSettings() {
   cfg = await api('GET', '/api/config');
+  setPrefixes(cfg.serial_prefixes);
   renderMode(); renderFromSummary();
   const isAdmin = cfg.user.role === 'admin';
   $('#adminOnly').classList.toggle('hidden', !isAdmin);
@@ -1217,6 +1220,7 @@ async function renderSettings() {
   }
   if (!isAdmin) return;
 
+  mountPrefixSettings($('#prefixesMount'), { el, clear, busy, api, toast, table }, (list) => { cfg.serial_prefixes = list; });
   $('#senderMode').value = cfg.sender_mode;
   $('#labelType').value = cfg.label_file_type;
   $('#carrierPref').value = cfg.carrier_preference;

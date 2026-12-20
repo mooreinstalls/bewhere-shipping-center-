@@ -66,3 +66,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-18 | 11:57 AM | Service fee: $3 per package added on top of postage (rates, quotes, buy confirm, label card, History, summary); fixed at purchase; Home shows Service fees this month; amount set in Settings. Shippo is still charged postage only. |
 | 2026-12-20 | — | Device list tab: Customer name (remembered, starts as Ford) in the file name; lists saved with Order # and customer, searchable by serial / ID / SIM |
 | 2026-12-20 | — | Device list: customer name no longer in the file name; Ford customer box on each list, with a Ford / Not Ford filter |
+| 2026-12-20 | — | Serial prefixes in Settings (BSPAC = BeSol+, BSPFC = BeSol+ FirstNet): RMA scans fill in the device; Device list shows and counts types, flags unknown prefixes |

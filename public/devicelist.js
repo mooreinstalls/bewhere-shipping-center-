@@ -7,6 +7,8 @@
 // file is named after the order's Order #: with opts.linked the Order # box
 // here and the one in Ship to are the same value (opts.setOrder writes it back).
 
+import { deviceFromSerial, countByType, typeSummary } from './prefixes.js';
+
 const cleanWo = (v) => String(v || '').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim();
 
 export function mountDeviceList(root, h, opts = {}) {
@@ -66,8 +68,18 @@ export function mountDeviceList(root, h, opts = {}) {
     if (!list) return;
     for (const w of list.warnings || []) msgs.append(msg('warn', w));
     if (!woValue()) msgs.append(msg('info', 'Enter the Order # to download.'));
-    const tbl = table(list.columns, list.rows.map((r) => el('tr', {}, r.map((v) => el('td', {}, v)))));
-    const summary = `${list.rows.length} device${list.rows.length === 1 ? '' : 's'}${list.file_name ? ` from ${list.file_name}` : ''}`;
+    // Device type from the serial's prefix: shown here only, never added to the file.
+    const sIdx = list.columns.indexOf('Serial Number');
+    const serials = sIdx >= 0 ? list.rows.map((r) => r[sIdx]) : [];
+    const tbl = table([...list.columns, 'Type (from prefix)'], list.rows.map((r) => el('tr', {}, ...r.map((v) => el('td', {}, v)),
+      el('td', { class: 'muted' }, sIdx >= 0 ? deviceFromSerial(r[sIdx]) || '?' : ''))));
+    const types = typeSummary(serials);
+    const summary = `${list.rows.length} device${list.rows.length === 1 ? '' : 's'}${types ? ` (${types})` : ''}${list.file_name ? ` from ${list.file_name}` : ''}`;
+    const { unknown } = countByType(serials);
+    if (unknown.length) {
+      const pre = [...new Set(unknown.map((s) => s.slice(0, 5).toUpperCase()))].slice(0, 6).join(', ');
+      msgs.append(msg('info', `${unknown.length} serial${unknown.length === 1 ? '' : 's'} with a prefix not in Settings → Serial prefixes (${pre}…). Add it there to name the device type.`));
+    }
     preview.append(opts.compact
       ? el('details', { class: 'devlist' }, el('summary', {}, summary, ' · show list'), tbl)
       : el('div', {}, el('p', { class: 'small muted' }, summary), tbl));
@@ -185,7 +197,7 @@ export function initDeviceList(h, extra = {}) {
       const name = `${s.wo} - Devices.xlsx`;
       box.append(el('div', { class: 'list-item devlist-row' },
         el('div', { class: 'grow' },
-          el('div', {}, el('b', {}, s.wo), s.customer ? el('span', { class: 'muted' }, ` · ${s.customer}`) : '', s.ford ? el('span', { class: 'rma-tag devlist-ford-tag' }, 'Ford') : '', el('span', { class: 'muted' }, ` · ${s.count} device${s.count === 1 ? '' : 's'}`)),
+          el('div', {}, el('b', {}, s.wo), s.customer ? el('span', { class: 'muted' }, ` · ${s.customer}`) : '', s.ford ? el('span', { class: 'rma-tag devlist-ford-tag' }, 'Ford') : '', el('span', { class: 'muted' }, ` · ${s.count} device${s.count === 1 ? '' : 's'}${s.types ? ` (${s.types})` : ''}`)),
           el('div', { class: 'small muted' }, `Saved ${day(s.updated_at)}${s.updated_by ? ` by ${s.updated_by}` : ''}`),
           s.match ? el('div', { class: 'small' }, 'Found: ', el('b', {}, s.match)) : ''),
         el('div', { class: 'row wrap' },
