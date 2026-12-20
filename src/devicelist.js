@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS device_lists (
 );
 CREATE INDEX IF NOT EXISTS idx_device_lists_time ON device_lists(updated_at);
 `);
+// Ford is a reseller: the box says whether the customer is one of Ford's.
+try { db.exec('ALTER TABLE device_lists ADD COLUMN ford INTEGER NOT NULL DEFAULT 0'); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
 
 export const deviceListRouter = express.Router();
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
@@ -78,16 +80,17 @@ export function cleanDeviceList(v) {
     .filter((r) => r.some(Boolean));
   if (!rows.length) return null;
   const out = { wo: cleanWo(v.wo), columns, rows, file_name: String(v.file_name || '').slice(0, 120) };
-  // Customer name (Device list tab only, e.g. Ford): goes in the file name, not in the sheet.
+  // Customer name and Ford box (Device list tab only): kept with the saved list, never in the file.
   if (cleanWo(v.customer)) out.customer = cleanWo(v.customer);
+  if (v.ford) out.ford = true;
   return out;
 }
 
-function sendXlsx(res, list, wo, customer = '') {
+function sendXlsx(res, list, wo) {
   const buf = makeXlsx([list.columns, ...list.rows], {
     sheetName: 'ag-grid', widths: list.columns.map((c) => (c === 'Serial Number' || c === 'SIM' ? 24 : c === 'ID' ? 20 : 26)),
   });
-  const name = customer ? `${wo} - ${customer} - Devices.xlsx` : `${wo} - Devices.xlsx`;
+  const name = `${wo} - Devices.xlsx`;
   res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.set('Content-Disposition', `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`);
   res.set('Cache-Control', 'no-store');
@@ -108,12 +111,12 @@ deviceListRouter.post('/device-list/xlsx', wrap((req, res) => {
   const list = cleanDeviceList(req.body?.device_list);
   if (!list) throw bad('No devices to download.');
   if (!list.wo) throw bad('Enter the Order # first.');
-  sendXlsx(res, list, list.wo, list.customer);
+  sendXlsx(res, list, list.wo);
 }));
 
 // ---------- saved device lists ----------
 const savedRow = (r, full) => {
-  const out = { id: r.id, wo: r.wo, customer: r.customer, file_name: r.file_name, created_at: r.created_at, created_by: r.created_by, updated_at: r.updated_at, updated_by: r.updated_by };
+  const out = { id: r.id, wo: r.wo, customer: r.customer, ford: !!r.ford, file_name: r.file_name, created_at: r.created_at, created_by: r.created_by, updated_at: r.updated_at, updated_by: r.updated_by };
   const rows = JSON.parse(r.rows || '[]');
   out.count = rows.length;
   if (full) Object.assign(out, { columns: JSON.parse(r.columns || '[]'), rows });
@@ -127,13 +130,13 @@ deviceListRouter.post('/device-lists', wrap((req, res) => {
   if (!list) throw bad('No devices to save.');
   if (!list.wo) throw bad('Enter the Order # first.');
   const now = Date.now(); const who = req.user?.username || '';
-  const vals = [list.wo, list.customer || '', JSON.stringify(list.columns), JSON.stringify(list.rows), list.file_name || ''];
+  const vals = [list.wo, list.customer || '', list.ford ? 1 : 0, JSON.stringify(list.columns), JSON.stringify(list.rows), list.file_name || ''];
   const id = Number(req.body?.id) || 0;
   if (id && getSaved(id)) {
-    db.prepare('UPDATE device_lists SET wo=?, customer=?, columns=?, rows=?, file_name=?, updated_at=?, updated_by=? WHERE id=?').run(...vals, now, who, id);
+    db.prepare('UPDATE device_lists SET wo=?, customer=?, ford=?, columns=?, rows=?, file_name=?, updated_at=?, updated_by=? WHERE id=?').run(...vals, now, who, id);
     return res.json(savedRow(getSaved(id)));
   }
-  const r = db.prepare('INSERT INTO device_lists (wo, customer, columns, rows, file_name, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?)')
+  const r = db.prepare('INSERT INTO device_lists (wo, customer, ford, columns, rows, file_name, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?)')
     .run(...vals, now, who, now, who);
   res.json(savedRow(getSaved(Number(r.lastInsertRowid))));
 }));
@@ -141,9 +144,11 @@ deviceListRouter.post('/device-lists', wrap((req, res) => {
 // Newest first; ?q= matches the Order #, customer, or any device ID / serial / SIM in the list.
 deviceListRouter.get('/device-lists', wrap((req, res) => {
   const q = String(req.query.q || '').trim().slice(0, 80);
+  // ?ford=1 only Ford customers, ?ford=0 only the others.
+  const ford = req.query.ford === '1' ? ' AND ford=1' : req.query.ford === '0' ? ' AND ford=0' : '';
   const rows = q
-    ? db.prepare('SELECT * FROM device_lists WHERE wo LIKE ? OR customer LIKE ? OR rows LIKE ? ORDER BY updated_at DESC LIMIT 200').all(`%${q}%`, `%${q}%`, `%${q}%`)
-    : db.prepare('SELECT * FROM device_lists ORDER BY updated_at DESC LIMIT 200').all();
+    ? db.prepare(`SELECT * FROM device_lists WHERE (wo LIKE ? OR customer LIKE ? OR rows LIKE ?)${ford} ORDER BY updated_at DESC LIMIT 200`).all(`%${q}%`, `%${q}%`, `%${q}%`)
+    : db.prepare(`SELECT * FROM device_lists WHERE 1=1${ford} ORDER BY updated_at DESC LIMIT 200`).all();
   res.json(rows.map((r) => {
     const out = savedRow(r);
     // Which device matched, so a scanned serial shows where it went.
@@ -165,7 +170,7 @@ deviceListRouter.get('/device-lists/:id/devices.xlsx', wrap((req, res) => {
   const r = getSaved(Number(req.params.id));
   if (!r) throw Object.assign(new Error('Not found'), { status: 404 });
   const l = savedRow(r, true);
-  sendXlsx(res, l, l.wo, l.customer);
+  sendXlsx(res, l, l.wo);
 }));
 
 deviceListRouter.delete('/device-lists/:id', requireAdmin, wrap((req, res) => {

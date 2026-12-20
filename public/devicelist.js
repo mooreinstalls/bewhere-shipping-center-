@@ -17,11 +17,15 @@ export function mountDeviceList(root, h, opts = {}) {
   let savedId = null; // Device list tab: the saved copy this list updates
 
   const wo = el('input', { autocomplete: 'off' });
-  // Customer name, Device list tab only (on New shipment the customer is in Ship to).
-  // Remembered on this computer; starts as Ford, the usual one.
-  const CUST_KEY = 'deviceListCustomer';
-  const cust = el('input', { autocomplete: 'off', list: 'devlistCustomers', placeholder: 'e.g. Ford' });
-  if (!opts.linked) { try { cust.value = localStorage.getItem(CUST_KEY) ?? 'Ford'; } catch { cust.value = 'Ford'; } }
+  // Customer name and "Ford customer" box, Device list tab only (on New shipment the
+  // customer is in Ship to). Saved with the list; not in the downloaded file.
+  // The box remembers its last setting on this computer (starts ticked: Ford is the usual one).
+  const FORD_KEY = 'deviceListFord';
+  const cust = el('input', { autocomplete: 'off', list: 'devlistCustomers', placeholder: 'Customer name' });
+  const ford = el('input', { type: 'checkbox' });
+  const fordDefault = () => { try { return localStorage.getItem(FORD_KEY) !== '0'; } catch { return true; } };
+  ford.checked = fordDefault();
+  ford.addEventListener('change', () => { try { localStorage.setItem(FORD_KEY, ford.checked ? '1' : '0'); } catch { /* private mode */ } });
   const custList = el('datalist', { id: 'devlistCustomers' });
   const file = el('input', { type: 'file', accept: '.xlsx,.csv,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' });
   const drop = el('label', { class: 'dropzone' }, file,
@@ -35,17 +39,18 @@ export function mountDeviceList(root, h, opts = {}) {
   const saveBtn = opts.linked ? '' : el('button', { class: 'btn', type: 'button' }, 'Save');
   const woLabel = el('label', { class: opts.linked ? 'span2 wo-label' : 'wo-label' }, 'Order #', wo);
   const custLabel = opts.linked ? '' : el('label', {}, 'Customer', cust, custList);
+  const fordLabel = opts.linked ? '' : el('label', { class: 'check devlist-ford' }, ford, el('span', {}, 'Ford customer (through Ford)'));
   const linkedNote = el('p', { class: 'small muted' });
 
   root.replaceChildren(
     opts.intro ? el('p', { class: 'muted small' }, opts.intro) : '',
-    el('div', { class: 'grid' }, woLabel, custLabel), opts.linked ? linkedNote : '', drop, msgs, preview, el('div', { class: 'row wrap' }, dl, saveBtn, remove));
+    el('div', { class: 'grid' }, woLabel, custLabel), fordLabel, opts.linked ? linkedNote : '', drop, msgs, preview, el('div', { class: 'row wrap' }, dl, saveBtn, remove));
 
   // Linked (New shipment): the Order # is Ship to's. On its own tab: only what is in the box.
   const woValue = () => (opts.linked ? cleanWo(woFallback()) : cleanWo(wo.value));
   let lastPrefill = null;
   const custValue = () => (opts.linked ? '' : cleanWo(cust.value));
-  const fileName = () => (custValue() ? `${woValue()} - ${custValue()} - Devices.xlsx` : `${woValue()} - Devices.xlsx`);
+  const fileName = () => `${woValue()} - Devices.xlsx`;
 
   function render() {
     clear(msgs); clear(preview);
@@ -91,7 +96,7 @@ export function mountDeviceList(root, h, opts = {}) {
     if (list) { list.wo = cleanWo(wo.value); changed(); } else render();
   });
   cust.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); cust.blur(); } });
-  cust.addEventListener('input', () => { try { localStorage.setItem(CUST_KEY, cust.value.trim()); } catch { /* private mode */ } render(); });
+  cust.addEventListener('input', () => render());
   // Suggest the saved customers' company names.
   if (!opts.linked) api('GET', '/api/customers').then((r) => {
     const names = [...new Set((r.customers || r || []).map((c) => c.company || c.name).filter(Boolean))].sort();
@@ -99,12 +104,12 @@ export function mountDeviceList(root, h, opts = {}) {
   }).catch(() => {});
   remove.addEventListener('click', () => {
     if (opts.confirmRemove && !confirm(opts.confirmRemove)) return;
-    list = null; savedId = null; if (!opts.linked) { wo.value = ''; lastPrefill = cleanWo(woFallback()); } changed();
+    list = null; savedId = null; if (!opts.linked) { wo.value = ''; cust.value = ''; ford.checked = fordDefault(); lastPrefill = cleanWo(woFallback()); } changed();
   });
   dl.addEventListener('click', (e) => busy(e.target, async () => {
     const res = await fetch('/api/device-list/xlsx', {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ device_list: { ...list, wo: woValue(), customer: custValue() } }),
+      body: JSON.stringify({ device_list: { ...list, wo: woValue() } }),
     });
     if (!res.ok) { let m = `Download failed (${res.status})`; try { m = (await res.json()).error || m; } catch { /* not json */ } throw new Error(m); }
     const url = URL.createObjectURL(await res.blob());
@@ -117,7 +122,7 @@ export function mountDeviceList(root, h, opts = {}) {
   }));
   // Device list tab: keep the list with its Order # and customer (downloading saves it too).
   async function save() {
-    const r = await api('POST', '/api/device-lists', { id: savedId, device_list: { ...list, wo: woValue(), customer: custValue() } });
+    const r = await api('POST', '/api/device-lists', { id: savedId, device_list: { ...list, wo: woValue(), customer: custValue(), ford: ford.checked } });
     savedId = r.id; render();
     opts.onSaved?.(r);
     return r;
@@ -140,7 +145,7 @@ export function mountDeviceList(root, h, opts = {}) {
     /** Open a saved list to look at, change or download again. */
     open: (s) => {
       list = { wo: s.wo, columns: s.columns, rows: s.rows, warnings: [], file_name: s.file_name };
-      savedId = s.id; wo.value = s.wo; cust.value = s.customer || ''; lastPrefill = cleanWo(woFallback());
+      savedId = s.id; wo.value = s.wo; cust.value = s.customer || ''; ford.checked = !!s.ford; lastPrefill = cleanWo(woFallback());
       changed();
     },
   };
@@ -150,7 +155,7 @@ export function mountDeviceList(root, h, opts = {}) {
 export function initDeviceList(h, extra = {}) {
   const panel = mountDeviceList(h.$('#devicesMount'), h, {
     ...extra,
-    intro: 'Make the device list for assigning devices to a customer account. Export the devices from the BeWhere portal, add the export here, and download “Order# - Customer - Devices.xlsx” with only ID, Serial Number and SIM (plus External Serial Number when the devices have one). Each list is saved below with its Order # and customer.',
+    intro: 'Make the device list for assigning devices to a customer account. Export the devices from the BeWhere portal, add the export here, and download “Order# - Devices.xlsx” with only ID, Serial Number and SIM (plus External Serial Number when the devices have one). Each list is saved below with its Order #, customer and whether it is a Ford customer.',
     onSaved: () => loadSaved(),
   });
 
@@ -158,10 +163,13 @@ export function initDeviceList(h, extra = {}) {
   const { el, api, busy, toast, clear, msg } = h;
   const isAdmin = extra.isAdmin || (() => false);
   const search = el('input', { type: 'search', placeholder: 'Search Order #, customer, or scan a serial / ID / SIM…', autocomplete: 'off' });
+  const fordFilter = el('select', { 'aria-label': 'Ford or not' },
+    el('option', { value: '' }, 'All customers'), el('option', { value: '1' }, 'Ford customers'), el('option', { value: '0' }, 'Not Ford'));
+  fordFilter.addEventListener('change', () => loadSaved());
   const box = el('div');
   h.$('#devicesMount').append(el('div', { class: 'devlist-saved' },
     el('h3', {}, 'Saved device lists'),
-    el('div', { class: 'search' }, el('svg', { class: 'ico' }), search), box));
+    el('div', { class: 'devlist-find' }, el('div', { class: 'search' }, el('svg', { class: 'ico' }), search), fordFilter), box));
   h.$('#devicesMount .devlist-saved .search svg').outerHTML = '<svg class="ico"><use href="#i-search"/></svg>';
   let timer;
   search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(loadSaved, 250); });
@@ -169,15 +177,15 @@ export function initDeviceList(h, extra = {}) {
 
   async function loadSaved() {
     let rows;
-    try { rows = await api('GET', `/api/device-lists?q=${encodeURIComponent(search.value.trim())}`); }
+    try { rows = await api('GET', `/api/device-lists?q=${encodeURIComponent(search.value.trim())}&ford=${fordFilter.value}`); }
     catch (e) { clear(box).append(msg('bad', e.message)); return; }
     clear(box);
-    if (!rows.length) { box.append(el('div', { class: 'empty' }, search.value.trim() ? 'No saved list matches that.' : 'No saved lists yet. Download or save a list above and it shows here.')); return; }
+    if (!rows.length) { box.append(el('div', { class: 'empty' }, search.value.trim() || fordFilter.value ? 'No saved list matches that.' : 'No saved lists yet. Download or save a list above and it shows here.')); return; }
     for (const s of rows) {
-      const name = `${s.wo}${s.customer ? ` - ${s.customer}` : ''} - Devices.xlsx`;
+      const name = `${s.wo} - Devices.xlsx`;
       box.append(el('div', { class: 'list-item devlist-row' },
         el('div', { class: 'grow' },
-          el('div', {}, el('b', {}, s.wo), s.customer ? el('span', { class: 'muted' }, ` · ${s.customer}`) : '', el('span', { class: 'muted' }, ` · ${s.count} device${s.count === 1 ? '' : 's'}`)),
+          el('div', {}, el('b', {}, s.wo), s.customer ? el('span', { class: 'muted' }, ` · ${s.customer}`) : '', s.ford ? el('span', { class: 'rma-tag devlist-ford-tag' }, 'Ford') : '', el('span', { class: 'muted' }, ` · ${s.count} device${s.count === 1 ? '' : 's'}`)),
           el('div', { class: 'small muted' }, `Saved ${day(s.updated_at)}${s.updated_by ? ` by ${s.updated_by}` : ''}`),
           s.match ? el('div', { class: 'small' }, 'Found: ', el('b', {}, s.match)) : ''),
         el('div', { class: 'row wrap' },
