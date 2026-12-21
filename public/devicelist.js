@@ -38,6 +38,7 @@ export function mountDeviceList(root, h, opts = {}) {
   let list = opts.initial || null;
   let savedId = null; // Device list tab: the saved copy this list updates
   let dirty = false;  // changed since it was opened / last saved
+  let editing = false; // History: add / remove tools show after Edit devices
   let shipId = null;  // set when editing the list saved with a label (History): Save puts it back on that shipment
 
   const wo = el('input', { autocomplete: 'off' });
@@ -66,11 +67,13 @@ export function mountDeviceList(root, h, opts = {}) {
   const addMsg = el('div', { class: 'small muted', role: 'status' });
   const startTyping = el('button', { class: 'linkish', type: 'button', onclick: () => {
     list = { wo: cleanWo(wo.value), columns: ['ID', 'Serial Number', 'SIM'], rows: [], warnings: [], file_name: '' };
+    editing = true;
     changed(); addInputs.ID?.focus();
   } }, 'or add devices one at a time');
   const editTools = el('div', { class: 'devlist-edit' }, el('div', { class: 'row wrap' }, moreBtn, moreFile), addBox, addMsg);
   const dl = el('button', { class: 'btn primary', type: 'button' }, 'Download device list');
   const remove = el('button', { class: 'btn', type: 'button' }, opts.removeLabel || 'Start over');
+  const editBtn = opts.linked ? '' : el('button', { class: 'btn', type: 'button', onclick: () => { editing = !editing; render(); if (editing) addInputs.ID?.focus(); } }, 'Edit devices');
   const saveBtn = opts.linked ? '' : el('button', { class: 'btn', type: 'button' }, 'Save');
   const woLabel = el('label', { class: opts.linked ? 'span2 wo-label' : 'wo-label' }, 'Order #', wo);
   const custLabel = opts.linked ? '' : el('label', {}, 'Customer', cust, custList);
@@ -96,7 +99,7 @@ export function mountDeviceList(root, h, opts = {}) {
 
   root.replaceChildren(
     opts.intro ? el('p', { class: 'muted small' }, opts.intro) : '',
-    el('div', { class: 'grid' }, woLabel, custLabel), fordLabel, opts.linked ? linkedNote : '', drop, el('p', { class: 'small devlist-type' }, startTyping), msgs, preview, editTools, el('div', { class: 'row wrap' }, dl, saveBtn, remove), logBox);
+    el('div', { class: 'grid' }, woLabel, custLabel), fordLabel, opts.linked ? linkedNote : '', drop, el('p', { class: 'small devlist-type' }, startTyping), msgs, preview, editTools, el('div', { class: 'row wrap' }, dl, editBtn, saveBtn, remove), logBox);
 
   // Linked (New shipment): the Order # is Ship to's. On its own tab: only what is in the box.
   const woValue = () => (opts.linked ? cleanWo(woFallback()) : cleanWo(wo.value));
@@ -111,7 +114,8 @@ export function mountDeviceList(root, h, opts = {}) {
     else if (list && wo.value !== (list.wo || '') && document.activeElement !== wo) wo.value = list.wo || '';
     drop.classList.toggle('hidden', !!list);
     startTyping.parentNode.classList.toggle('hidden', !!list || !!opts.linked);
-    editTools.classList.toggle('hidden', !list || !!opts.linked); // New shipment: just the export, no edit tools
+    editTools.classList.toggle('hidden', !list || !!opts.linked || !editing);
+    if (editBtn) { editBtn.classList.toggle('hidden', !list); editBtn.textContent = editing ? 'Done editing' : 'Edit devices'; } // New shipment: just the export, no edit tools
     remove.classList.toggle('hidden', !list);
     dl.classList.toggle('hidden', !list);
     dl.disabled = !(list && woValue());
@@ -126,11 +130,11 @@ export function mountDeviceList(root, h, opts = {}) {
     // Device type from the serial's prefix: shown here only, never added to the file.
     const sIdx = list.columns.indexOf('Serial Number');
     const serials = sIdx >= 0 ? list.rows.map((r) => r[sIdx]) : [];
-    const tbl = table([...list.columns, 'Type (from prefix)', ''], list.rows.map((r, i) => el('tr', {}, ...r.map((v) => el('td', {}, v)),
+    const tbl = table([...list.columns, 'Type (from prefix)', ...(editing ? [''] : [])], list.rows.map((r, i) => el('tr', {}, ...r.map((v) => el('td', {}, v)),
       el('td', { class: 'muted' }, sIdx >= 0 ? deviceFromSerial(r[sIdx]) || '?' : ''),
-      el('td', {}, el('button', { class: 'x', type: 'button', title: 'Remove this device', 'aria-label': `Remove ${r[0] || r[1]}`, onclick: () => {
+      editing ? el('td', {}, el('button', { class: 'x', type: 'button', title: 'Remove this device', 'aria-label': `Remove ${r[0] || r[1]}`, onclick: () => {
         list.rows.splice(i, 1); list.warnings = []; dirty = true; addMsg.textContent = `Removed ${r[0] || r[1]}.`; changed();
-      } }, '×')))));
+      } }, '×')) : '')));
     const types = typeSummary(serials);
     const summary = `${list.rows.length} device${list.rows.length === 1 ? '' : 's'}${types ? ` (${types})` : ''}${list.file_name ? ` from ${list.file_name}` : ''}`;
     const { unknown } = countByType(serials);
@@ -208,7 +212,7 @@ export function mountDeviceList(root, h, opts = {}) {
   }).catch(() => {});
   remove.addEventListener('click', () => {
     if (opts.confirmRemove && !confirm(opts.confirmRemove)) return;
-    list = null; savedId = null; shipId = null; dirty = false; if (!opts.linked) { wo.value = ''; cust.value = ''; ford.checked = fordDefault(); lastPrefill = cleanWo(woFallback()); } showNoLabelFields(true); changed();
+    editing = false; list = null; savedId = null; shipId = null; dirty = false; if (!opts.linked) { wo.value = ''; cust.value = ''; ford.checked = fordDefault(); lastPrefill = cleanWo(woFallback()); } showNoLabelFields(true); changed();
   });
   // Customer and Ford box belong to no-label lists only (a label's customer is its Ship to).
   function showNoLabelFields(on) { if (custLabel) custLabel.classList.toggle('hidden', !on); if (fordLabel) fordLabel.classList.toggle('hidden', !on); }
@@ -256,14 +260,14 @@ export function mountDeviceList(root, h, opts = {}) {
     focus: () => wo.focus(),
     /** A new, empty list (forgets the saved one that was open). */
     reset: () => {
-      list = null; savedId = null; shipId = null; dirty = false; showNoLabelFields(true);
+      editing = false; list = null; savedId = null; shipId = null; dirty = false; showNoLabelFields(true);
       if (!opts.linked) { wo.value = ''; cust.value = ''; ford.checked = fordDefault(); lastPrefill = null; }
       addMsg.textContent = ''; render();
     },
     /** Open a saved list to look at, change or download again. */
     open: (s) => {
       list = { wo: s.wo, columns: s.columns, rows: s.rows, warnings: [], file_name: s.file_name };
-      savedId = s.id; shipId = null; showNoLabelFields(true); dirty = false; wo.value = s.wo; cust.value = s.customer || ''; ford.checked = !!s.ford; lastPrefill = cleanWo(woFallback());
+      editing = false; savedId = s.id; shipId = null; showNoLabelFields(true); dirty = false; wo.value = s.wo; cust.value = s.customer || ''; ford.checked = !!s.ford; lastPrefill = cleanWo(woFallback());
       changed();
     },
     /** Change the list saved with a label (History): Save puts it back on that shipment. */
@@ -271,7 +275,7 @@ export function mountDeviceList(root, h, opts = {}) {
       const d = s.device_list;
       const w = cleanWo(s.order_number || d?.wo || '');
       list = d?.rows?.length ? { wo: w, columns: d.columns, rows: d.rows.map((r) => [...r]), warnings: [], file_name: d.file_name || '' } : null;
-      savedId = null; shipId = s.id; dirty = false; wo.value = w; cust.value = ''; showNoLabelFields(false); lastPrefill = cleanWo(woFallback());
+      editing = false; savedId = null; shipId = s.id; dirty = false; wo.value = w; cust.value = ''; showNoLabelFields(false); lastPrefill = cleanWo(woFallback());
       addMsg.textContent = ''; changed();
     },
   };
