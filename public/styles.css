@@ -681,3 +681,29 @@ details.more > summary::-webkit-details-marker { display: none; }
   .more-menu { left: 0; right: auto; }
   .hist-export { margin-left: 0; }
 }
+/* ---- New shipment: cleaner layout ---- */
+.ship-progress { position: sticky; top: 0; z-index: 15; display: flex; gap: 4px; flex-wrap: nowrap; overflow-x: auto; margin: 0 0 14px; padding: 6px; background: rgba(255,255,255,.88); backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 12px; scrollbar-width: none; }
+.ship-progress::-webkit-scrollbar { display: none; }
+.ship-progress button { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 0; background: transparent; border-radius: 8px; padding: 6px 10px; font-size: 13px; font-weight: 600; color: var(--ink-2, #555); cursor: pointer; min-height: 0; white-space: nowrap; box-shadow: none; }
+.ship-progress button i { font-style: normal; width: 20px; height: 20px; border-radius: 99px; display: inline-grid; place-items: center; font-size: 11px; background: var(--accent-soft); color: var(--accent); }
+.ship-progress button.done i { background: var(--ok); color: #fff; font-size: 0; }
+.ship-progress button.done i::after { content: '✓'; font-size: 11px; }
+.ship-progress button.current { background: var(--accent-soft); color: var(--accent); }
+#tab-ship .step { scroll-margin-top: 64px; }
+#tab-ship .step-head { margin-bottom: 10px; }
+#tab-ship .dropzone { padding: 10px 14px; margin-top: 8px; }
+#tab-ship .dropzone .ico { width: 20px; height: 20px; }
+#tab-ship .dropzone small { margin-left: 4px; }
+.push-right { margin-left: auto; }
+.pack-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.pack-tools .seg, .pack-tools .row { margin: 0; }
+.shipfrom-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.shipfrom-row .seg { margin: 4px 0 0; }
+.shipfrom-row .shipdate input { width: 150px; padding: 8px 10px; font-size: 14px; }
+.shipfrom { margin-bottom: 14px; }
+#shipFromOther { margin-top: 12px; }
+.summary-delete { display: block; margin: 14px auto 0; background: none; border: 0; color: var(--bad); font-size: 13px; cursor: pointer; text-decoration: underline; min-height: 0; padding: 4px; }
+@media (max-width: 900px) {
+  .ship-progress { top: 0; margin-left: -4px; margin-right: -4px; }
+  .ship-progress button { padding: 6px 8px; font-size: 12px; }
+}

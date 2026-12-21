@@ -127,29 +127,36 @@
                 </div>
                 <button id="shipDevicesBtn" class="seg-btn" type="button"><svg class="ico"><use href="#i-chip"/></svg><span>Device list</span><em id="shipDevicesCount" class="count hidden"></em></button>
               </div>
+              <nav class="ship-progress" id="shipProgress" aria-label="Steps">
+                <button type="button" data-step="step1"><i>1</i>Order</button>
+                <button type="button" data-step="step2"><i>2</i><span class="sp-ship">Ship to</span></button>
+                <button type="button" data-step="step3"><i>3</i>Devices</button>
+                <button type="button" data-step="step4"><i>4</i>Packages</button>
+                <button type="button" data-step="step5"><i>5</i>Rates</button>
+              </nav>
               <div class="card step hidden" id="shipDevicesCard">
                 <div class="step-head"><span class="num"><svg class="ico"><use href="#i-chip"/></svg></span><div><h2>Device list</h2><p>Saved with this order. Download it any time, here or from History.</p></div></div>
                 <div id="shipDevicesMount"></div>
               </div>
 
               <div class="card step" id="step1">
-                <div class="step-head"><span class="num">1</span><div><h2>Order</h2><p>Paste the order and/or add screenshots, photos, PDFs or Excel files, then tap <b>Read order</b>.</p></div></div>
-                <textarea id="orderText" rows="6" placeholder="Paste the customer order here…"></textarea>
+                <div class="step-head"><span class="num">1</span><div><h2>Order</h2><p>Paste the order or add files, then tap <b>Read order</b>.</p></div></div>
+                <textarea id="orderText" rows="4" placeholder="Paste the customer order here…"></textarea>
                 <label class="dropzone" id="dropzone">
                   <input id="orderFiles" type="file" multiple accept="image/*,application/pdf,.xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
                   <svg class="ico"><use href="#i-upload"/></svg>
-                  <span><b>Add files</b> — screenshots, photos, PDFs or Excel (.xlsx / .csv)<br><small class="muted">or drag them here</small></span>
+                  <span><b>Add files</b> <small class="muted">screenshots, photos, PDFs, Excel or CSV · or drag them here</small></span>
                 </label>
                 <div id="fileList" class="files"></div>
                 <div class="row wrap">
                   <button id="extractBtn" class="btn primary">Read order</button>
-                  <button id="clearBtn" class="btn ghost">Delete &amp; start over</button>
+                  <button id="clearBtn" class="btn ghost small push-right">Delete &amp; start over</button>
                 </div>
                 <div id="extractMsgs"></div>
               </div>
 
               <div class="card step" id="step2">
-                <div class="step-head"><span class="num">2</span><div><h2 id="recipientTitle">Ship to</h2><p>Check every field. Red fields are missing and must be filled in — nothing is guessed.</p></div></div>
+                <div class="step-head"><span class="num">2</span><div><h2 id="recipientTitle">Ship to</h2><p>Check every field. Red ones are missing; nothing is guessed.</p></div></div>
                 <div class="picker" id="recipientPicker">
                   <div class="search"><svg class="ico"><use href="#i-search"/></svg><input type="search" placeholder="Find a saved customer (name, company, city, phone…)" autocomplete="off"></div>
                   <div class="picker-results hidden"></div>
@@ -178,13 +185,15 @@
               </div>
 
               <div class="card step" id="step4">
-                <div class="step-head"><span class="num">4</span><div><h2>Packages</h2><p>We suggest boxes from your inventory. Pick another size or type your own; enter the real weight after weighing.</p></div></div>
+                <div class="step-head"><span class="num">4</span><div><h2>Packages</h2><p>Suggested from your boxes. Change a size or type your own; enter the real weight after weighing.</p></div></div>
+                <div class="pack-tools">
                 <div class="seg small-seg" id="shipModeSeg">
                   <button data-mode="auto" class="active">Automatic</button>
                   <button data-mode="factory_only">Factory cartons</button>
                   <button data-mode="boxes_only">Regular boxes</button>
                 </div>
-                <div class="row wrap"><button id="packBtn" class="btn primary">Suggest packages</button><button id="addPkgBtn" class="btn ghost">+ Add package by hand</button></div>
+                <div class="row wrap"><button id="packBtn" class="btn primary">Suggest packages</button><button id="addPkgBtn" class="btn ghost">+ Add by hand</button></div>
+                </div>
                 <div id="packagesList"></div>
                 <div id="packMsgs"></div>
               </div>
@@ -195,14 +204,18 @@
               </div>
 
               <div class="card step" id="step5">
-                <div class="step-head"><span class="num">5</span><div class="grow"><h2>Rates</h2><p id="fromSummary"></p></div>
-                  <label class="shipdate" title="Day the package goes to UPS/FedEx. Leave empty for today.">Ship date <input type="date" id="shipDate"></label></div>
+                <div class="step-head"><span class="num">5</span><div class="grow"><h2>Rates</h2><p id="fromSummary"></p></div></div>
                 <div class="shipfrom">
-                  <div class="muted small" id="shipFromLabel">Ship from</div>
-                  <div class="seg small-seg" id="shipFromSeg">
-                    <button data-sf="default" class="active">BeWhere (default)</button>
-                    <button data-sf="physical">Douglassville</button>
-                    <button data-sf="other">Other address</button>
+                  <div class="shipfrom-row">
+                    <div>
+                      <div class="muted small" id="shipFromLabel">Ship from</div>
+                      <div class="seg small-seg" id="shipFromSeg">
+                        <button data-sf="default" class="active">BeWhere (default)</button>
+                        <button data-sf="physical">Douglassville</button>
+                        <button data-sf="other">Other address</button>
+                      </div>
+                    </div>
+                    <label class="shipdate" title="Day the package goes to UPS/FedEx. Leave empty for today.">Ship date <input type="date" id="shipDate"></label>
                   </div>
                   <div id="shipFromOther" class="hidden">
                     <div class="picker" id="fromPicker">
@@ -250,7 +263,7 @@
                 <button id="buyBtn" class="btn primary block big">Buy label</button>
                 <button id="saveQuoteBtn" class="btn ghost block">Save as quote for later</button>
               </div>
-              <button id="deleteShipBtn" class="btn danger block small">Delete this shipment</button>
+              <button id="deleteShipBtn" class="linkish danger small summary-delete">Delete this shipment</button>
             </aside>
           </div>
         </section>

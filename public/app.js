@@ -1566,6 +1566,22 @@ function renderSummary(purchased) {
   $('#step3').classList.toggle('done', items.length > 0);
   $('#step4').classList.toggle('done', ship.packages.length > 0 && ship.packages.every((p) => Number(p.length) > 0 && Number(p.weight) > 0));
   $('#step5').classList.toggle('done', !!rate);
+  // Step bar: ticks for finished steps, and "Customer" on return labels.
+  for (const b of document.querySelectorAll('#shipProgress [data-step]')) b.classList.toggle('done', $(`#${b.dataset.step}`).classList.contains('done'));
+  $('#shipProgress .sp-ship').textContent = ship.kind === 'return' ? 'Customer' : 'Ship to';
+}
+// Step bar: tap a step to jump to it; the one on screen is highlighted.
+for (const b of document.querySelectorAll('#shipProgress [data-step]')) {
+  b.addEventListener('click', () => $(`#${b.dataset.step}`).scrollIntoView({ behavior: 'smooth', block: 'start' }));
+}
+if ('IntersectionObserver' in window) {
+  const seen = new Map();
+  const io = new IntersectionObserver((list) => {
+    for (const e of list) seen.set(e.target.id, e.isIntersecting ? e.intersectionRatio : 0);
+    const cur = [...seen].filter(([, r]) => r > 0).map(([id]) => id).sort()[0];
+    for (const b of document.querySelectorAll('#shipProgress [data-step]')) b.classList.toggle('current', b.dataset.step === cur);
+  }, { rootMargin: '-80px 0px -45% 0px', threshold: [0, 0.01] });
+  for (const id of ['step1', 'step2', 'step3', 'step4', 'step5']) io.observe($(`#${id}`));
 }
 
 // ======================= HOME =======================
