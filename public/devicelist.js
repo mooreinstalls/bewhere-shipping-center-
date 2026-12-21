@@ -10,6 +10,26 @@
 import { deviceFromSerial, countByType, typeSummary } from './prefixes.js';
 
 const cleanWo = (v) => String(v || '').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim();
+// Column order of the file; External Serial Number only when a device has one.
+const COLS = ['ID', 'Serial Number', 'SIM', 'External Serial Number'];
+const keyOf = (cols, r) => String(r[cols.indexOf('ID')] || r[cols.indexOf('Serial Number')] || '').trim().toUpperCase();
+
+/** Add rows (in their own columns) to a list: new columns are added, duplicates (same ID) skipped. */
+export function mergeRows(list, columns, rows) {
+  const cols = COLS.filter((c) => list.columns.includes(c) || columns.includes(c));
+  const remap = (from, r) => cols.map((c) => (from.indexOf(c) >= 0 ? String(r[from.indexOf(c)] ?? '').trim() : ''));
+  const out = list.rows.map((r) => remap(list.columns, r));
+  const seen = new Set(out.map((r) => keyOf(cols, r)).filter(Boolean));
+  let added = 0; const dup = [];
+  for (const r0 of rows) {
+    const r = remap(columns, r0);
+    const k = keyOf(cols, r);
+    if (!k) continue;
+    if (seen.has(k)) { dup.push(r[cols.indexOf('ID')] || r[cols.indexOf('Serial Number')]); continue; }
+    seen.add(k); out.push(r); added++;
+  }
+  return { list: { ...list, columns: cols, rows: out }, added, dup };
+}
 
 export function mountDeviceList(root, h, opts = {}) {
   const { $, el, clear, msg, table, busy, api, toast } = h;
@@ -17,6 +37,7 @@ export function mountDeviceList(root, h, opts = {}) {
   const onChange = opts.onChange || (() => {});
   let list = opts.initial || null;
   let savedId = null; // Device list tab: the saved copy this list updates
+  let dirty = false;  // changed since it was opened / last saved
 
   const wo = el('input', { autocomplete: 'off' });
   // Customer name and "Ford customer" box, Device list tab only (on New shipment the
@@ -36,6 +57,17 @@ export function mountDeviceList(root, h, opts = {}) {
   drop.querySelector('svg').outerHTML = '<svg class="ico"><use href="#i-upload"/></svg>';
   const msgs = el('div');
   const preview = el('div');
+  // Change the list: more from another export, one at a time (type or scan), or remove.
+  const moreFile = el('input', { type: 'file', class: 'hidden', accept: file.accept });
+  const moreBtn = el('button', { class: 'btn small', type: 'button', onclick: () => moreFile.click() }, '+ Add from another export');
+  const addInputs = {};
+  const addBox = el('div', { class: 'devlist-add' });
+  const addMsg = el('div', { class: 'small muted', role: 'status' });
+  const startTyping = el('button', { class: 'linkish', type: 'button', onclick: () => {
+    list = { wo: cleanWo(wo.value), columns: ['ID', 'Serial Number', 'SIM'], rows: [], warnings: [], file_name: '' };
+    changed(); addInputs.ID?.focus();
+  } }, 'or add devices one at a time');
+  const editTools = el('div', { class: 'devlist-edit' }, el('div', { class: 'row wrap' }, moreBtn, moreFile), addBox, addMsg);
   const dl = el('button', { class: 'btn primary', type: 'button' }, 'Download device list');
   const remove = el('button', { class: 'btn', type: 'button' }, opts.removeLabel || 'Start over');
   const saveBtn = opts.linked ? '' : el('button', { class: 'btn', type: 'button' }, 'Save');
@@ -46,7 +78,7 @@ export function mountDeviceList(root, h, opts = {}) {
 
   root.replaceChildren(
     opts.intro ? el('p', { class: 'muted small' }, opts.intro) : '',
-    el('div', { class: 'grid' }, woLabel, custLabel), fordLabel, opts.linked ? linkedNote : '', drop, msgs, preview, el('div', { class: 'row wrap' }, dl, saveBtn, remove));
+    el('div', { class: 'grid' }, woLabel, custLabel), fordLabel, opts.linked ? linkedNote : '', drop, el('p', { class: 'small devlist-type' }, startTyping), msgs, preview, editTools, el('div', { class: 'row wrap' }, dl, saveBtn, remove));
 
   // Linked (New shipment): the Order # is Ship to's. On its own tab: only what is in the box.
   const woValue = () => (opts.linked ? cleanWo(woFallback()) : cleanWo(wo.value));
@@ -60,19 +92,26 @@ export function mountDeviceList(root, h, opts = {}) {
     if (opts.linked) { if (document.activeElement !== wo) wo.value = woFallback() || ''; }
     else if (list && wo.value !== (list.wo || '') && document.activeElement !== wo) wo.value = list.wo || '';
     drop.classList.toggle('hidden', !!list);
+    startTyping.parentNode.classList.toggle('hidden', !!list);
+    editTools.classList.toggle('hidden', !list);
     remove.classList.toggle('hidden', !list);
     dl.classList.toggle('hidden', !list);
     dl.disabled = !(list && woValue());
     dl.textContent = woValue() ? `Download “${fileName()}”` : 'Download device list';
     if (saveBtn) { saveBtn.classList.toggle('hidden', !list); saveBtn.disabled = !(list && woValue()); }
     if (!list) return;
+    drawAdd();
+    if (savedId && dirty) msgs.append(msg('info', 'Changes not saved yet: click Save (or Download, which saves too).'));
     for (const w of list.warnings || []) msgs.append(msg('warn', w));
     if (!woValue()) msgs.append(msg('info', 'Enter the Order # to download.'));
     // Device type from the serial's prefix: shown here only, never added to the file.
     const sIdx = list.columns.indexOf('Serial Number');
     const serials = sIdx >= 0 ? list.rows.map((r) => r[sIdx]) : [];
-    const tbl = table([...list.columns, 'Type (from prefix)'], list.rows.map((r) => el('tr', {}, ...r.map((v) => el('td', {}, v)),
-      el('td', { class: 'muted' }, sIdx >= 0 ? deviceFromSerial(r[sIdx]) || '?' : ''))));
+    const tbl = table([...list.columns, 'Type (from prefix)', ''], list.rows.map((r, i) => el('tr', {}, ...r.map((v) => el('td', {}, v)),
+      el('td', { class: 'muted' }, sIdx >= 0 ? deviceFromSerial(r[sIdx]) || '?' : ''),
+      el('td', {}, el('button', { class: 'x', type: 'button', title: 'Remove this device', 'aria-label': `Remove ${r[0] || r[1]}`, onclick: () => {
+        list.rows.splice(i, 1); list.warnings = []; dirty = true; addMsg.textContent = `Removed ${r[0] || r[1]}.`; changed();
+      } }, '×')))));
     const types = typeSummary(serials);
     const summary = `${list.rows.length} device${list.rows.length === 1 ? '' : 's'}${types ? ` (${types})` : ''}${list.file_name ? ` from ${list.file_name}` : ''}`;
     const { unknown } = countByType(serials);
@@ -85,6 +124,40 @@ export function mountDeviceList(root, h, opts = {}) {
       : el('div', {}, el('p', { class: 'small muted' }, summary), tbl));
   }
   function changed() { render(); onChange(list); }
+
+  // One device at a time: a box per column; Enter (or a scanner's Enter) moves on, the last one adds.
+  function drawAdd() {
+    const cols = list.columns;
+    if (addBox.dataset.cols === cols.join('|')) return;
+    addBox.dataset.cols = cols.join('|');
+    const inputs = cols.map((c, i) => (addInputs[c] = el('input', { autocomplete: 'off', spellcheck: 'false', autocapitalize: 'characters', placeholder: c,
+      'aria-label': c, enterkeyhint: i === cols.length - 1 ? 'done' : 'next',
+      onkeydown: (e) => { if (e.key !== 'Enter') return; e.preventDefault(); if (i < cols.length - 1) inputs[i + 1].focus(); else addOne(); } })));
+    addBox.replaceChildren(el('div', { class: 'small muted' }, 'Add one device (type or scan):'),
+      el('div', { class: 'devlist-add-row' }, ...inputs, el('button', { class: 'btn small', type: 'button', onclick: addOne }, 'Add')));
+  }
+  function addOne() {
+    const cols = list.columns;
+    const row = cols.map((c) => addInputs[c].value.trim());
+    if (!row[cols.indexOf('ID')] && !row[cols.indexOf('Serial Number')]) { addMsg.textContent = 'Enter at least the ID or Serial Number.'; addInputs.ID.focus(); return; }
+    const r = mergeRows(list, cols, [row]);
+    if (r.dup.length) { addMsg.textContent = `${r.dup[0]} is already in the list.`; return; }
+    list = { ...r.list, warnings: [] }; dirty = true;
+    addMsg.textContent = `Added ${row[0] || row[1]}${deviceFromSerial(row[cols.indexOf('Serial Number')]) ? ` (${deviceFromSerial(row[cols.indexOf('Serial Number')])})` : ''}.`;
+    for (const c of cols) addInputs[c].value = '';
+    changed(); addInputs.ID.focus();
+  }
+  // Another portal export into this list.
+  moreFile.addEventListener('change', () => busy(moreBtn, async () => {
+    const f = moreFile.files[0]; moreFile.value = '';
+    if (!f) return;
+    const form = new FormData(); form.append('file', f, f.name);
+    const r = await api('POST', '/api/device-list', undefined, { form });
+    const m = mergeRows(list, r.columns, r.rows);
+    list = { ...m.list, warnings: [], file_name: [list.file_name, f.name].filter(Boolean).join(' + ') }; dirty = true;
+    addMsg.textContent = `Added ${m.added} device${m.added === 1 ? '' : 's'} from ${f.name}${m.dup.length ? `; ${m.dup.length} already in the list, skipped` : ''}.`;
+    changed();
+  }).catch((e) => { addMsg.textContent = e.message; }));
 
   async function load(f) {
     if (!f) return;
@@ -116,7 +189,7 @@ export function mountDeviceList(root, h, opts = {}) {
   }).catch(() => {});
   remove.addEventListener('click', () => {
     if (opts.confirmRemove && !confirm(opts.confirmRemove)) return;
-    list = null; savedId = null; if (!opts.linked) { wo.value = ''; cust.value = ''; ford.checked = fordDefault(); lastPrefill = cleanWo(woFallback()); } changed();
+    list = null; savedId = null; dirty = false; if (!opts.linked) { wo.value = ''; cust.value = ''; ford.checked = fordDefault(); lastPrefill = cleanWo(woFallback()); } changed();
   });
   dl.addEventListener('click', (e) => busy(e.target, async () => {
     const res = await fetch('/api/device-list/xlsx', {
@@ -135,7 +208,7 @@ export function mountDeviceList(root, h, opts = {}) {
   // Device list tab: keep the list with its Order # and customer (downloading saves it too).
   async function save() {
     const r = await api('POST', '/api/device-lists', { id: savedId, device_list: { ...list, wo: woValue(), customer: custValue(), ford: ford.checked } });
-    savedId = r.id; render();
+    savedId = r.id; dirty = false; render();
     opts.onSaved?.(r);
     return r;
   }
@@ -157,7 +230,7 @@ export function mountDeviceList(root, h, opts = {}) {
     /** Open a saved list to look at, change or download again. */
     open: (s) => {
       list = { wo: s.wo, columns: s.columns, rows: s.rows, warnings: [], file_name: s.file_name };
-      savedId = s.id; wo.value = s.wo; cust.value = s.customer || ''; ford.checked = !!s.ford; lastPrefill = cleanWo(woFallback());
+      savedId = s.id; dirty = false; wo.value = s.wo; cust.value = s.customer || ''; ford.checked = !!s.ford; lastPrefill = cleanWo(woFallback());
       changed();
     },
   };
