@@ -38,6 +38,7 @@ export function mountDeviceList(root, h, opts = {}) {
   let list = opts.initial || null;
   let savedId = null; // Device list tab: the saved copy this list updates
   let dirty = false;  // changed since it was opened / last saved
+  let shipId = null;  // set when editing the list saved with a label (History): Save puts it back on that shipment
 
   const wo = el('input', { autocomplete: 'off' });
   // Customer name and "Ford customer" box, Device list tab only (on New shipment the
@@ -101,7 +102,7 @@ export function mountDeviceList(root, h, opts = {}) {
     if (saveBtn) { saveBtn.classList.toggle('hidden', !list); saveBtn.disabled = !(list && woValue()); }
     if (!list) return;
     drawAdd();
-    if (savedId && dirty) msgs.append(msg('info', 'Changes not saved yet: click Save (or Download, which saves too).'));
+    if ((savedId || shipId) && dirty) msgs.append(msg('info', 'Changes not saved yet: click Save (or Download, which saves too).'));
     for (const w of list.warnings || []) msgs.append(msg('warn', w));
     if (!woValue()) msgs.append(msg('info', 'Enter the Order # to download.'));
     // Device type from the serial's prefix: shown here only, never added to the file.
@@ -189,8 +190,10 @@ export function mountDeviceList(root, h, opts = {}) {
   }).catch(() => {});
   remove.addEventListener('click', () => {
     if (opts.confirmRemove && !confirm(opts.confirmRemove)) return;
-    list = null; savedId = null; dirty = false; if (!opts.linked) { wo.value = ''; cust.value = ''; ford.checked = fordDefault(); lastPrefill = cleanWo(woFallback()); } changed();
+    list = null; savedId = null; shipId = null; dirty = false; if (!opts.linked) { wo.value = ''; cust.value = ''; ford.checked = fordDefault(); lastPrefill = cleanWo(woFallback()); } showNoLabelFields(true); changed();
   });
+  // Customer and Ford box belong to no-label lists only (a label's customer is its Ship to).
+  function showNoLabelFields(on) { if (custLabel) custLabel.classList.toggle('hidden', !on); if (fordLabel) fordLabel.classList.toggle('hidden', !on); }
   dl.addEventListener('click', (e) => busy(e.target, async () => {
     const res = await fetch('/api/device-list/xlsx', {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
@@ -207,6 +210,12 @@ export function mountDeviceList(root, h, opts = {}) {
   }));
   // Device list tab: keep the list with its Order # and customer (downloading saves it too).
   async function save() {
+    if (shipId) {
+      const r = await api('PUT', `/api/shipments/${shipId}/device-list`, { device_list: list.rows.length ? { wo: woValue(), columns: list.columns, rows: list.rows, file_name: list.file_name || '' } : null });
+      dirty = false; render();
+      opts.onSaved?.(r);
+      return r;
+    }
     const r = await api('POST', '/api/device-lists', { id: savedId, device_list: { ...list, wo: woValue(), customer: custValue(), ford: ford.checked } });
     savedId = r.id; dirty = false; render();
     opts.onSaved?.(r);
@@ -229,15 +238,23 @@ export function mountDeviceList(root, h, opts = {}) {
     focus: () => wo.focus(),
     /** A new, empty list (forgets the saved one that was open). */
     reset: () => {
-      list = null; savedId = null; dirty = false;
+      list = null; savedId = null; shipId = null; dirty = false; showNoLabelFields(true);
       if (!opts.linked) { wo.value = ''; cust.value = ''; ford.checked = fordDefault(); lastPrefill = null; }
       addMsg.textContent = ''; render();
     },
     /** Open a saved list to look at, change or download again. */
     open: (s) => {
       list = { wo: s.wo, columns: s.columns, rows: s.rows, warnings: [], file_name: s.file_name };
-      savedId = s.id; dirty = false; wo.value = s.wo; cust.value = s.customer || ''; ford.checked = !!s.ford; lastPrefill = cleanWo(woFallback());
+      savedId = s.id; shipId = null; showNoLabelFields(true); dirty = false; wo.value = s.wo; cust.value = s.customer || ''; ford.checked = !!s.ford; lastPrefill = cleanWo(woFallback());
       changed();
+    },
+    /** Change the list saved with a label (History): Save puts it back on that shipment. */
+    openShipment: (s) => {
+      const d = s.device_list;
+      const w = cleanWo(s.order_number || d?.wo || '');
+      list = d?.rows?.length ? { wo: w, columns: d.columns, rows: d.rows.map((r) => [...r]), warnings: [], file_name: d.file_name || '' } : null;
+      savedId = null; shipId = s.id; dirty = false; wo.value = w; cust.value = ''; showNoLabelFields(false); lastPrefill = cleanWo(woFallback());
+      addMsg.textContent = ''; changed();
     },
   };
 }

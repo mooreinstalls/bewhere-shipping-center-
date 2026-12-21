@@ -84,9 +84,22 @@ const devHelpers = { $, el, clear, msg, table, busy, api, toast };
 // Device lists for devices shipped without a label (Ford, freight…): made and kept in History.
 const devicesTab = initDeviceListEditor(devHelpers, $('#devicesMount'), {
   woFallback: () => $('#orderNumber').value,
-  onSaved: () => loadHistory(),
+  onSaved: () => { loadHistory(); if (editingShipment) toast('Device list saved with the label'); },
 });
+let editingShipment = null; // the label whose device list is open in the editor
+/** History: change (or add) the device list saved with a label, in the same editor. */
+function openShipmentDevlist(s) {
+  editingShipment = s.id;
+  if ($('#tab-history').classList.contains('hidden')) showTab('history'); // opened from a customer's shipments
+  $('#devlistEditor').classList.remove('hidden');
+  devicesTab.openShipment(s);
+  const who = s.recipient?.company || s.recipient?.name || '';
+  $('#devlistEditorTitle').textContent = `Device list for label ${s.order_number ? `Order ${s.order_number}` : s.tracking_number || `#${s.id}`}${who ? ` · ${who}` : ''}`;
+  $('#devlistEditor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (!s.device_list?.rows?.length) setTimeout(() => devicesTab.focus(), 0);
+}
 function openDevlistEditor(saved) {
+  editingShipment = null;
   $('#devlistEditor').classList.remove('hidden');
   if (saved) { devicesTab.open(saved); $('#devlistEditorTitle').textContent = `Device list ${saved.wo} (no label)`; }
   else { devicesTab.reset(); devicesTab.prefill(); $('#devlistEditorTitle').textContent = 'New device list (no label)'; setTimeout(() => devicesTab.focus(), 0); }
@@ -918,8 +931,9 @@ $('#saveQuoteBtn').addEventListener('click', () => {
 });
 
 /** History: download the order's device list, or attach one after the label was bought. */
-function deviceListButtons(s, reload) {
+function deviceListButtons(s, reload, inHistory = false) {
   const n = s.device_list?.rows?.length || 0;
+  const edit = inHistory ? el('button', { type: 'button', onclick: () => openShipmentDevlist(s) }, n ? 'Change device list' : 'Add device list') : null;
   if (n) {
     const name = `${s.order_number || s.device_list.wo || ''} - Devices.xlsx`;
     const list = el('div', { class: 'devshow hidden' },
@@ -930,8 +944,9 @@ function deviceListButtons(s, reload) {
       const open = list.classList.toggle('hidden') === false;
       show.textContent = open ? 'Hide device list' : `Show device list (${n})`;
     });
-    return [show, el('a', { class: 'button', href: `/api/shipments/${s.id}/devices.xlsx`, download: '', title: name }, 'Download device list'), list];
+    return [show, edit, el('a', { class: 'button', href: `/api/shipments/${s.id}/devices.xlsx`, download: '', title: name }, 'Download device list'), list];
   }
+  if (edit) return [edit];
   const pick = el('input', { type: 'file', class: 'hidden', accept: '.xlsx,.csv,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' });
   const btn = el('button', { type: 'button', onclick: () => pick.click() }, 'Add device list');
   pick.addEventListener('change', () => busy(btn, async () => {
@@ -1169,7 +1184,7 @@ function historyItem(s, reload) {
       trackOut,
       s.status === 'purchased' ? el('div', { class: 'row wrap' },
         labelLinks(s),
-        deviceListButtons(s, reload),
+        deviceListButtons(s, reload, true),
         el('button', { onclick: (e) => busy(e.target, async () => {
           const r = await api('POST', `/api/shipments/${s.id}/track`);
           trackSpan.textContent = trackLine(r.tracking.status, Date.now());
@@ -1184,7 +1199,14 @@ function historyItem(s, reload) {
           await api('POST', `/api/shipments/${s.id}/void`);
           reload();
         }) }, 'Void'))
-      : s.status === 'voided' ? el('div', { class: 'row wrap' }, el('button', { onclick: () => reship(s) }, 'Reship'))
+      : s.status === 'voided' ? el('div', { class: 'row wrap' }, el('button', { onclick: () => reship(s) }, 'Reship'),
+        el('button', { class: 'danger', onclick: (e) => busy(e.target, async () => {
+          const n = s.device_list?.rows?.length || 0;
+          if (!confirm(`Delete this voided label (${s.tracking_number || 'order ' + (s.order_number || '—')}) from history?${n ? ` Its device list (${n}) goes with it.` : ''}`)) return;
+          await api('DELETE', `/api/shipments/${s.id}`);
+          toast('Voided label deleted');
+          reload();
+        }) }, 'Delete'))
       : s.status === 'error' ? el('div', { class: 'row wrap' },
         el('button', { onclick: () => reship(s) }, 'Try again'),
         el('button', { class: 'danger', onclick: async () => {

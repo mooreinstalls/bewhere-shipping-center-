@@ -74,3 +74,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-20 | — | BeWired+ device added (6 × 4.5 × 2.25 in, 0.75 lb), also to the existing database once |
 | 2026-12-21 | — | Device list: change a saved list (add from another export, add one device by typing/scanning, remove devices), then Save; start a list by typing |
 | 2026-12-21 | — | Device list tab merged into History: no-label lists (Ford, freight) listed with labels, + Device list (no label), No label / Ford filters, serial search across both |
+| 2026-12-21 | — | History: change or add the device list saved with a label (same editor); Delete on voided labels |
