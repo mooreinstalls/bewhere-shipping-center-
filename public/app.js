@@ -1,5 +1,5 @@
 import { arrivalDate, fmtDay } from '/dates.js';
-import { initDeviceListEditor, deviceListItem, mountDeviceList } from '/devicelist.js';
+import { initDeviceListEditor, deviceListItem, deviceLogItem, mountDeviceList } from '/devicelist.js';
 import { setPrefixes, mountPrefixSettings } from '/prefixes.js';
 import { mount3d } from '/pack3d.js';
 import { initRma } from '/rma.js';
@@ -1114,9 +1114,10 @@ async function openQuote(s) {
 
 // ======================= HISTORY =======================
 let historyTimer;
-let historyFilter = 'all'; // all | transit | delayed | nolabel
+let historyFilter = 'all'; // all | transit | delayed | nolabel | log
 $('#delayedFilter').addEventListener('click', () => { historyFilter = historyFilter === 'delayed' ? 'all' : 'delayed'; loadHistory(); });
 $('#transitFilter').addEventListener('click', () => { historyFilter = historyFilter === 'transit' ? 'all' : 'transit'; loadHistory(); });
+$('#devlogFilter').addEventListener('click', () => { historyFilter = historyFilter === 'log' ? 'all' : 'log'; loadHistory(); });
 $('#nolabelFilter').addEventListener('click', () => { historyFilter = historyFilter === 'nolabel' ? 'all' : 'nolabel'; loadHistory(); });
 $('#fordFilter').addEventListener('change', () => loadHistory());
 // On the way = bought, not delivered/returned, not delayed (delayed has its own count).
@@ -1133,6 +1134,18 @@ $('#historySearch').addEventListener('input', () => { clearTimeout(historyTimer)
 // History = labels bought here + device lists for devices shipped without a label, newest first.
 async function loadHistory() {
   const q = $('#historySearch').value.trim();
+  $('#devlogFilter').classList.toggle('active', historyFilter === 'log');
+  if (historyFilter === 'log') {
+    // Device log: every change to any device list, newest first; the search finds a serial's whole story.
+    const log = await api('GET', `/api/device-log?q=${encodeURIComponent(q)}`);
+    for (const id of ['#nolabelFilter', '#delayedFilter', '#transitFilter']) $(id).classList.remove('active');
+    $('#fordFilter').classList.add('hidden');
+    const box = clear($('#historyList'));
+    box.append(el('p', { class: 'small muted' }, 'Every device added, removed, shipped with a label, voided or deleted. Entries are kept for good and cannot be changed or deleted.'));
+    if (!log.length) box.append(el('div', { class: 'empty' }, q ? 'Nothing in the log matches that search.' : 'Nothing logged yet. Changes to device lists show up here from now on.'));
+    for (const e of log) box.append(deviceLogItem(e, devHelpers));
+    return;
+  }
   const ford = historyFilter === 'nolabel' ? $('#fordFilter').value : '';
   const [ships, lists] = await Promise.all([
     api('GET', `/api/shipments?q=${encodeURIComponent(q)}`),

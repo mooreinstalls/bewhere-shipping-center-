@@ -9,6 +9,7 @@ import { db, getShipment, updateShipment } from './db.js';
 import { requireAdmin } from './auth.js';
 import { typeSummary } from '../public/prefixes.js';
 import { serialPrefixes } from './prefixes.js';
+import { logListChange, logDevices } from './devicelog.js';
 
 // Device lists made on the Device list tab, kept with their Order # and customer
 // so they can be found again (also by a device's ID, serial or SIM).
@@ -136,12 +137,16 @@ deviceListRouter.post('/device-lists', wrap((req, res) => {
   const now = Date.now(); const who = req.user?.username || '';
   const vals = [list.wo, list.customer || '', list.ford ? 1 : 0, JSON.stringify(list.columns), JSON.stringify(list.rows), list.file_name || ''];
   const id = Number(req.body?.id) || 0;
-  if (id && getSaved(id)) {
+  const old = id ? getSaved(id) : null;
+  if (old) {
+    logListChange({ user: who, source: 'list', refId: id, wo: list.wo, customer: list.customer,
+      before: { columns: JSON.parse(old.columns || '[]'), rows: JSON.parse(old.rows || '[]') }, after: list });
     db.prepare('UPDATE device_lists SET wo=?, customer=?, ford=?, columns=?, rows=?, file_name=?, updated_at=?, updated_by=? WHERE id=?').run(...vals, now, who, id);
     return res.json(savedRow(getSaved(id)));
   }
   const r = db.prepare('INSERT INTO device_lists (wo, customer, ford, columns, rows, file_name, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?)')
     .run(...vals, now, who, now, who);
+  logListChange({ user: who, source: 'list', refId: Number(r.lastInsertRowid), wo: list.wo, customer: list.customer, before: null, after: list });
   res.json(savedRow(getSaved(Number(r.lastInsertRowid))));
 }));
 
@@ -178,9 +183,14 @@ deviceListRouter.get('/device-lists/:id/devices.xlsx', wrap((req, res) => {
 }));
 
 deviceListRouter.delete('/device-lists/:id', requireAdmin, wrap((req, res) => {
+  const old = getSaved(Number(req.params.id));
+  // Everything that was in it stays in the device log.
+  if (old) logDevices({ user: req.user?.username, source: 'list', refId: old.id, wo: old.wo, customer: old.customer, action: 'deleted', columns: JSON.parse(old.columns || '[]'), rows: JSON.parse(old.rows || '[]') });
   db.prepare('DELETE FROM device_lists WHERE id=?').run(Number(req.params.id));
   res.json({ ok: true });
 }));
+
+export const labelCustomer = (s) => s?.recipient?.company || s?.recipient?.name || '';
 
 // The device list attached to a shipment.
 deviceListRouter.get('/shipments/:id/devices.xlsx', wrap((req, res) => {
@@ -196,5 +206,7 @@ deviceListRouter.put('/shipments/:id/device-list', wrap((req, res) => {
   if (!s) throw Object.assign(new Error('Not found'), { status: 404 });
   const list = req.body?.device_list == null ? null : cleanDeviceList(req.body.device_list);
   if (req.body?.device_list != null && !list) throw bad('That device list is empty or not valid.');
+  // Labels already bought: every change is logged (quotes log when the label is bought).
+  if (['purchased', 'voided'].includes(s.status)) logListChange({ user: req.user?.username, source: 'label', refId: s.id, wo: list?.wo || s.order_number, customer: labelCustomer(s), before: s.device_list, after: list });
   res.json(updateShipment(s.id, { device_list: list }));
 }));

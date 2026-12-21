@@ -322,7 +322,7 @@ td .btn, td button { min-height: 34px; padding: 5px 12px; font-size: 13px; }
 .link-stat.transit b { color: var(--accent); }
 .link-stat.alert { background: var(--bad-soft); border-color: var(--bad); }
 .link-stat.alert b, .link-stat.alert span { color: var(--bad); }
-.btn.filter.transit.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.btn.filter.transit.active, #devlogFilter.active, #nolabelFilter.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 
 /* staff PIN sign-in */
 .pin-names { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
@@ -641,3 +641,12 @@ details.devlist summary { cursor: pointer; font-size: 13px; color: var(--ink-2);
 .devlist-editor { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0 0 16px; background: var(--panel); }
 .status.nolabel { background: #e8f0fe; color: #1a4fa8; }
 #fordFilter { width: auto; }
+/* Device log */
+.status.devlog-added { background: #e3f4e8; color: #1c6b34; }
+.status.devlog-removed, .status.devlog-deleted { background: #fde8e8; color: #9b1c1c; }
+.status.devlog-shipped { background: #e6effc; color: #1d4f91; }
+.status.devlog-voided { background: #fff3d6; color: #7a5300; }
+.devlog-row .devlog-devices summary { cursor: pointer; font-size: .85em; color: var(--muted, #666); }
+.devlog-row.compact { padding: 6px 0; border-top: 1px solid var(--line, #e5e5e5); }
+.devlog-box { margin-top: 12px; }
+.devlog > summary { cursor: pointer; font-weight: 600; }

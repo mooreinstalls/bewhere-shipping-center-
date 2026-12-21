@@ -17,7 +17,8 @@ import { suggestPackages, MODES } from './src/packing.js';
 import { parseLabeled, extractWithAI, finalize, aiAvailable, REQUIRED_ADDRESS_FIELDS } from './src/extract.js';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { isSheet, isOldXls, sheetToText } from './src/sheet.js';
-import { deviceListRouter, cleanDeviceList } from './src/devicelist.js';
+import { deviceListRouter, cleanDeviceList, labelCustomer } from './src/devicelist.js';
+import { deviceLogRouter, logDevices } from './src/devicelog.js';
 import { prefixRouter, serialPrefixes } from './src/prefixes.js';
 import { rmaRouter } from './src/rma.js';
 import { cleanCustoms, customsWarnings, shippoCustoms, needsCustoms } from './src/customs.js';
@@ -516,6 +517,7 @@ app.post('/api/extract', upload.array('files', 12), wrap(async (req, res) => {
 
 // ---------- device list (own module: src/devicelist.js) ----------
 app.use('/api', deviceListRouter);
+app.use('/api', deviceLogRouter);
 app.use('/api', prefixRouter);
 app.use('/api', rmaRouter);
 
@@ -676,6 +678,7 @@ app.post('/api/shipments/:id/buy', wrap(async (req, res) => {
     verification: { weight_verified: true, dimensions_verified: true, battery_verified: true, by: req.user.username, at: Date.now() },
   });
   rememberCustomer(s.recipient, req.user.username);
+  logShipmentDevices(s, req.user.username, 'label_bought');
   res.json(s);
 }));
 
@@ -738,10 +741,18 @@ app.post('/api/returns', wrap(async (req, res) => {
   }
 }));
 
+// Device log: the devices that went out (or came back off) with a label.
+function logShipmentDevices(s, user, action) {
+  const l = s.device_list;
+  if (!l?.rows?.length) return;
+  logDevices({ user, source: 'label', refId: s.id, wo: s.order_number || l.wo, customer: labelCustomer(s), action, columns: l.columns, rows: l.rows });
+}
+
 app.post('/api/shipments/:id/void', wrap(async (req, res) => {
   const s = getShipment(Number(req.params.id));
   if (!s?.shippo_transaction_id) throw bad('No purchased label to void.');
   const r = await shippo.refundLabel(s.shippo_transaction_id);
+  logShipmentDevices(s, req.user.username, 'label_voided');
   res.json(updateShipment(s.id, { status: 'voided', notes: `Refund ${r.status || 'requested'}` }));
 }));
 
@@ -811,6 +822,7 @@ app.delete('/api/shipments/:id', wrap((req, res) => {
   const s = getShipment(Number(req.params.id));
   if (!s) throw Object.assign(new Error('Not found'), { status: 404 });
   if (s.status === 'purchased') throw bad('Purchased shipments are kept for history. Void the label instead.');
+  if (s.status === 'voided') logShipmentDevices(s, req.user.username, 'label_deleted');
   db.prepare('DELETE FROM shipments WHERE id=?').run(s.id);
   res.json({ ok: true });
 }));

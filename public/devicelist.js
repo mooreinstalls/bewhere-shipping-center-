@@ -76,10 +76,27 @@ export function mountDeviceList(root, h, opts = {}) {
   const custLabel = opts.linked ? '' : el('label', {}, 'Customer', cust, custList);
   const fordLabel = opts.linked ? '' : el('label', { class: 'check devlist-ford' }, ford, el('span', {}, 'Ford customer (through Ford)'));
   const linkedNote = el('p', { class: 'small muted' });
+  // Change log of the open list (saved no-label list or a label's list): kept for good.
+  const logBox = el('div', { class: 'devlog-box' });
+  let logFor = '';
+  async function loadLog(force) {
+    const key = savedId ? `list:${savedId}` : shipId ? `label:${shipId}` : '';
+    if (!force && key === logFor) return;
+    logFor = key;
+    if (!key || opts.linked) { logBox.replaceChildren(); return; }
+    const [source, ref] = key.split(':');
+    try {
+      const entries = await api('GET', `/api/device-log?source=${source}&ref=${ref}`);
+      if (logFor !== key) return;
+      logBox.replaceChildren(el('details', { class: 'devlog' }, el('summary', {}, `Change log (${entries.length})`),
+        entries.length ? el('div', {}, ...entries.map((e) => deviceLogItem(e, h, { compact: true })))
+          : el('p', { class: 'small muted' }, 'No changes logged yet (changes are logged from now on).')));
+    } catch { /* log is extra */ }
+  }
 
   root.replaceChildren(
     opts.intro ? el('p', { class: 'muted small' }, opts.intro) : '',
-    el('div', { class: 'grid' }, woLabel, custLabel), fordLabel, opts.linked ? linkedNote : '', drop, el('p', { class: 'small devlist-type' }, startTyping), msgs, preview, editTools, el('div', { class: 'row wrap' }, dl, saveBtn, remove));
+    el('div', { class: 'grid' }, woLabel, custLabel), fordLabel, opts.linked ? linkedNote : '', drop, el('p', { class: 'small devlist-type' }, startTyping), msgs, preview, editTools, el('div', { class: 'row wrap' }, dl, saveBtn, remove), logBox);
 
   // Linked (New shipment): the Order # is Ship to's. On its own tab: only what is in the box.
   const woValue = () => (opts.linked ? cleanWo(woFallback()) : cleanWo(wo.value));
@@ -100,6 +117,7 @@ export function mountDeviceList(root, h, opts = {}) {
     dl.disabled = !(list && woValue());
     dl.textContent = woValue() ? `Download “${fileName()}”` : 'Download device list';
     if (saveBtn) { saveBtn.classList.toggle('hidden', !list); saveBtn.disabled = !(list && woValue()); }
+    loadLog();
     if (!list) return;
     drawAdd();
     if ((savedId || shipId) && dirty) msgs.append(msg('info', 'Changes not saved yet: click Save (or Download, which saves too).'));
@@ -212,12 +230,12 @@ export function mountDeviceList(root, h, opts = {}) {
   async function save() {
     if (shipId) {
       const r = await api('PUT', `/api/shipments/${shipId}/device-list`, { device_list: list.rows.length ? { wo: woValue(), columns: list.columns, rows: list.rows, file_name: list.file_name || '' } : null });
-      dirty = false; render();
+      dirty = false; render(); loadLog(true);
       opts.onSaved?.(r);
       return r;
     }
     const r = await api('POST', '/api/device-lists', { id: savedId, device_list: { ...list, wo: woValue(), customer: custValue(), ford: ford.checked } });
-    savedId = r.id; dirty = false; render();
+    savedId = r.id; dirty = false; render(); loadLog(true);
     opts.onSaved?.(r);
     return r;
   }
@@ -292,4 +310,31 @@ export function deviceListItem(s, h, o = {}) {
         if (!confirm(`Delete the device list ${s.wo}${s.customer ? ` (${s.customer})` : ''}?`)) return;
         await api('DELETE', `/api/device-lists/${s.id}`); toast('Deleted'); o.onDeleted?.();
       }) }, 'Delete') : ''));
+}
+
+const LOG_WORDS = {
+  created: ['New list', 'added'], added: ['Added', 'added'], removed: ['Removed', 'removed'],
+  deleted: ['List deleted', 'deleted'], label_bought: ['Label bought', 'shipped'],
+  label_voided: ['Label voided', 'voided'], label_deleted: ['Voided label deleted', 'deleted'],
+};
+const when = (ms) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+/** One device log entry: when, who, what happened, to which list, and the devices (show/hide). */
+export function deviceLogItem(e, h, o = {}) {
+  const { el, table } = h;
+  const [word, cls] = LOG_WORDS[e.action] || [e.action, ''];
+  const n = e.devices.length;
+  const sIdx = e.columns.indexOf('Serial Number');
+  const types = sIdx >= 0 ? typeSummary(e.devices.map((r) => r[sIdx])) : '';
+  const what = `${n} device${n === 1 ? '' : 's'}${types ? ` (${types})` : ''}`;
+  const list = n ? el('details', { class: 'devlog-devices' }, el('summary', {}, n <= 3 ? e.devices.map((r) => r[0] || r[1]).join(', ') : 'show devices'),
+    table(e.columns, e.devices.map((r) => el('tr', {}, r.map((v) => el('td', {}, v)))))) : '';
+  return el('div', { class: o.compact ? 'devlog-row compact' : 'list-item devlog-row' },
+    el('div', { class: 'grow' },
+      el('div', { class: 'top' },
+        el('span', {}, el('span', { class: `status devlog-${cls}` }, word), ' ',
+          o.compact ? '' : el('b', {}, `Order ${e.wo || '—'}`), o.compact || !e.customer ? '' : ` · ${e.customer}`,
+          o.compact ? '' : el('span', { class: 'muted small' }, e.source === 'label' ? ' · with a label' : ' · no label')),
+        el('span', { class: 'muted small' }, `${when(e.at)}${e.user ? ` · ${e.user}` : ''}`)),
+      el('div', { class: 'small' }, what), list));
 }
