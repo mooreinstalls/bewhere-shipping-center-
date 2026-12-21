@@ -110,8 +110,8 @@ export function mountDeviceList(root, h, opts = {}) {
     if (opts.linked) { if (document.activeElement !== wo) wo.value = woFallback() || ''; }
     else if (list && wo.value !== (list.wo || '') && document.activeElement !== wo) wo.value = list.wo || '';
     drop.classList.toggle('hidden', !!list);
-    startTyping.parentNode.classList.toggle('hidden', !!list);
-    editTools.classList.toggle('hidden', !list);
+    startTyping.parentNode.classList.toggle('hidden', !!list || !!opts.linked);
+    editTools.classList.toggle('hidden', !list || !!opts.linked); // New shipment: just the export, no edit tools
     remove.classList.toggle('hidden', !list);
     dl.classList.toggle('hidden', !list);
     dl.disabled = !(list && woValue());
@@ -119,7 +119,7 @@ export function mountDeviceList(root, h, opts = {}) {
     if (saveBtn) { saveBtn.classList.toggle('hidden', !list); saveBtn.disabled = !(list && woValue()); }
     loadLog();
     if (!list) return;
-    drawAdd();
+    if (!opts.linked) drawAdd();
     if ((savedId || shipId) && dirty) msgs.append(msg('info', 'Changes not saved yet: click Save (or Download, which saves too).'));
     for (const w of list.warnings || []) msgs.append(msg('warn', w));
     if (!woValue()) msgs.append(msg('info', 'Enter the Order # to download.'));
