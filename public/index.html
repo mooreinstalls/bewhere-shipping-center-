@@ -314,15 +314,20 @@
 
         <section id="tab-history" class="tab hidden">
           <div class="card">
-            <div class="toolbar">
-              <div class="search"><svg class="ico"><use href="#i-search"/></svg><input id="historySearch" type="search" placeholder="Search tracking #, order #, name, company, or scan a serial / ID / SIM…"></div>
-              <button id="transitFilter" class="btn small filter transit">In transit</button>
-              <button id="delayedFilter" class="btn small filter">Delayed</button>
-              <button id="nolabelFilter" class="btn small filter" title="Device lists for devices shipped without a label from here (Ford, freight…)">No label</button>
-              <button id="devlogFilter" class="btn small filter" title="Every device added, removed, shipped or deleted, kept for good">Device log</button>
-              <select id="fordFilter" class="hidden" aria-label="Ford or not"><option value="">All customers</option><option value="1">Ford customers</option><option value="0">Not Ford</option></select>
+            <div class="hist-head">
+              <div class="search"><svg class="ico"><use href="#i-search"/></svg><input id="historySearch" type="search" placeholder="Search tracking #, order #, customer, or scan a serial / ID / SIM…"></div>
               <button id="newDevlistBtn" class="btn primary small" title="Devices shipped without a label from here: Ford, freight…">+ Device list (no label)</button>
-              <a class="btn ghost" href="/api/shipments.csv">Export CSV</a>
+            </div>
+            <div class="hist-filters">
+              <div class="seg-filters" role="group" aria-label="Show">
+                <button id="allFilter" class="filter" type="button">All</button>
+                <button id="transitFilter" class="filter" type="button">In transit</button>
+                <button id="delayedFilter" class="filter" type="button">Delayed</button>
+                <button id="nolabelFilter" class="filter" type="button" title="Device lists for devices shipped without a label from here (Ford, freight…)">No label</button>
+                <button id="devlogFilter" class="filter" type="button" title="Every device added, removed, shipped or deleted, kept for good">Device log</button>
+              </div>
+              <select id="fordFilter" class="hidden" aria-label="Ford or not"><option value="">All customers</option><option value="1">Ford customers</option><option value="0">Not Ford</option></select>
+              <a class="linkish small hist-export" href="/api/shipments.csv">Export CSV</a>
             </div>
             <div id="devlistEditor" class="devlist-editor hidden">
               <div class="card-head"><h2 id="devlistEditorTitle">Device list (no label)</h2><button id="devlistEditorClose" class="btn ghost small" type="button">Close</button></div>

@@ -295,25 +295,26 @@ export function initDeviceListEditor(h, root, extra = {}) {
 
 const day = (ms) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
-/** One saved no-label device list as a History entry. o: { isAdmin(), onOpen(s), onDeleted() } */
+/** One saved no-label device list as a History entry. o: { isAdmin(), onOpen(s), onDeleted(), more(items) } */
 export function deviceListItem(s, h, o = {}) {
   const { el, api, busy, toast } = h;
   const name = `${s.wo} - Devices.xlsx`;
-  return el('div', { class: 'list-item devlist-row' },
-    el('div', { class: 'grow' },
-      el('div', { class: 'top' },
-        el('span', {}, el('span', { class: 'status nolabel' }, 'no label'), ' ', el('b', {}, `Order ${s.wo}`),
-          s.customer ? el('span', {}, ` · ${s.customer}`) : '', s.ford ? el('span', { class: 'rma-tag devlist-ford-tag' }, 'Ford') : ''),
-        el('span', { class: 'muted small' }, day(s.updated_at))),
-      el('div', { class: 'muted small' }, `Device list, shipped without a label from here · ${s.count} device${s.count === 1 ? '' : 's'}${s.types ? ` (${s.types})` : ''}${s.updated_by ? ` · ${s.updated_by}` : ''}`),
-      s.match ? el('div', { class: 'small' }, 'Found: ', el('b', {}, s.match)) : ''),
-    el('div', { class: 'row wrap' },
-      el('a', { class: 'btn small', href: `/api/device-lists/${s.id}/devices.xlsx`, download: name }, 'Download'),
+  const time = new Date(s.updated_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const del = o.isAdmin?.() ? el('button', { class: 'danger', type: 'button', onclick: (e) => busy(e.target, async () => {
+    if (!confirm(`Delete the device list ${s.wo}${s.customer ? ` (${s.customer})` : ''}? Its devices stay in the Device log.`)) return;
+    await api('DELETE', `/api/device-lists/${s.id}`); toast('Deleted'); o.onDeleted?.();
+  }) }, 'Delete') : null;
+  return el('div', { class: 'list-item hrow devlist-row' },
+    el('div', { class: 'top' },
+      el('span', { class: 'hrow-title' }, el('span', { class: 'status nolabel' }, 'No label'), ' ', el('strong', {}, `Order ${s.wo}`),
+        s.customer ? el('span', { class: 'muted small' }, ` · ${s.customer}`) : '', s.ford ? el('span', { class: 'rma-tag devlist-ford-tag' }, 'Ford') : ''),
+      el('span', { class: 'muted small' }, time)),
+    el('div', { class: 'muted small' }, `Device list · ${s.count} device${s.count === 1 ? '' : 's'}${s.types ? ` (${s.types})` : ''}${s.updated_by ? ` · ${s.updated_by}` : ''}`),
+    s.match ? el('div', { class: 'small' }, 'Found: ', el('b', {}, s.match)) : '',
+    el('div', { class: 'hrow-actions' },
       el('button', { class: 'btn small', type: 'button', onclick: (e) => busy(e.target, async () => o.onOpen?.(await api('GET', `/api/device-lists/${s.id}`))) }, 'Open'),
-      o.isAdmin?.() ? el('button', { class: 'btn small danger', type: 'button', onclick: (e) => busy(e.target, async () => {
-        if (!confirm(`Delete the device list ${s.wo}${s.customer ? ` (${s.customer})` : ''}?`)) return;
-        await api('DELETE', `/api/device-lists/${s.id}`); toast('Deleted'); o.onDeleted?.();
-      }) }, 'Delete') : ''));
+      el('a', { class: 'btn small', href: `/api/device-lists/${s.id}/devices.xlsx`, download: name }, 'Download'),
+      o.more ? o.more([del]) : del));
 }
 
 const LOG_WORDS = {

@@ -78,3 +78,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-21 | — | Device log: locked, permanent record of every device change (added/removed/new list/deleted/label bought/voided/deleted); History “Device log” view with search; Change log per list |
 | 2026-12-21 | — | New shipment device list: add-from-export / add-one-device tools removed (kept in History) |
 | 2026-12-21 | — | History device list editor: add/remove tools hidden behind an Edit devices button |
+| 2026-12-21 | — | History cleanup: one search + filter bar (All / In transit / Delayed / No label / Device log), grouped by day, each row 2–3 main buttons and a More menu for the rest |

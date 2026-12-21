@@ -930,38 +930,19 @@ $('#saveQuoteBtn').addEventListener('click', () => {
   resetShip();
 });
 
-/** History: download the order's device list, or attach one after the label was bought. */
-function deviceListButtons(s, reload, inHistory = false) {
+/** After a label is bought: show / download the order's device list. */
+function deviceListButtons(s) {
   const n = s.device_list?.rows?.length || 0;
-  const edit = inHistory ? el('button', { type: 'button', onclick: () => openShipmentDevlist(s) }, n ? 'Change device list' : 'Add device list') : null;
-  if (n) {
-    const name = `${s.order_number || s.device_list.wo || ''} - Devices.xlsx`;
-    const list = el('div', { class: 'devshow hidden' },
-      el('p', { class: 'small muted' }, `${n} device${n === 1 ? '' : 's'} · ${name}`),
-      table(s.device_list.columns, s.device_list.rows.map((r) => el('tr', {}, r.map((v) => el('td', {}, v))))));
-    const show = el('button', { type: 'button' }, `Show device list (${n})`);
-    show.addEventListener('click', () => {
-      const open = list.classList.toggle('hidden') === false;
-      show.textContent = open ? 'Hide device list' : `Show device list (${n})`;
-    });
-    return [show, edit, el('a', { class: 'button', href: `/api/shipments/${s.id}/devices.xlsx`, download: '', title: name }, 'Download device list'), list];
-  }
-  if (edit) return [edit];
-  const pick = el('input', { type: 'file', class: 'hidden', accept: '.xlsx,.csv,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' });
-  const btn = el('button', { type: 'button', onclick: () => pick.click() }, 'Add device list');
-  pick.addEventListener('change', () => busy(btn, async () => {
-    const f = pick.files[0]; pick.value = '';
-    if (!f) return;
-    const form = new FormData();
-    form.append('file', f, f.name);
-    const r = await api('POST', '/api/device-list', undefined, { form });
-    const wo = s.order_number || (prompt(`${r.rows.length} device(s) found. This shipment has no Order #. Order # for the file name:`, '') || '').trim();
-    if (!wo) { toast('Not attached: an Order # is needed for the file name.'); return; }
-    await api('PUT', `/api/shipments/${s.id}/device-list`, { device_list: { wo, columns: r.columns, rows: r.rows, file_name: f.name } });
-    toast(`Device list attached (${r.rows.length})`);
-    reload();
-  }));
-  return [btn, pick];
+  const name = `${s.order_number || s.device_list.wo || ''} - Devices.xlsx`;
+  const list = el('div', { class: 'devshow hidden' },
+    el('p', { class: 'small muted' }, `${n} device${n === 1 ? '' : 's'} · ${name}`),
+    table(s.device_list.columns, s.device_list.rows.map((r) => el('tr', {}, r.map((v) => el('td', {}, v))))));
+  const show = el('button', { type: 'button' }, `Show device list (${n})`);
+  show.addEventListener('click', () => {
+    const open = list.classList.toggle('hidden') === false;
+    show.textContent = open ? 'Hide device list' : `Show device list (${n})`;
+  });
+  return [show, el('a', { class: 'button', href: `/api/shipments/${s.id}/devices.xlsx`, download: '', title: name }, 'Download device list'), list];
 }
 
 function labelLinks(s) {
@@ -985,7 +966,7 @@ function showLabel(s) {
     msg('ok', `${s.test_mode ? 'TEST label' : 'Label'} purchased: ${s.carrier} ${s.service} — ${money(withFee(s.amount, s), s.currency)}${serviceFee(s) ? ` (${feeNote(s.amount, s, s.currency)})` : ''}`),
     el('p', {}, 'Tracking: ', s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number),
     el('div', { class: 'row wrap' }, labelLinks(s),
-      s.device_list?.rows?.length ? deviceListButtons(s, () => {}) : null,
+      s.device_list?.rows?.length ? deviceListButtons(s) : null,
       el('button', { onclick: () => reship(s) }, 'Reship'),
       s.kind === 'outbound' ? el('button', { onclick: () => startReturnFor(s) }, 'Create return label') : null,
       el('button', { class: 'link', onclick: () => resetShip() }, 'New shipment')),
@@ -1117,6 +1098,7 @@ let historyTimer;
 let historyFilter = 'all'; // all | transit | delayed | nolabel | log
 $('#delayedFilter').addEventListener('click', () => { historyFilter = historyFilter === 'delayed' ? 'all' : 'delayed'; loadHistory(); });
 $('#transitFilter').addEventListener('click', () => { historyFilter = historyFilter === 'transit' ? 'all' : 'transit'; loadHistory(); });
+$('#allFilter').addEventListener('click', () => { historyFilter = 'all'; loadHistory(); });
 $('#devlogFilter').addEventListener('click', () => { historyFilter = historyFilter === 'log' ? 'all' : 'log'; loadHistory(); });
 $('#nolabelFilter').addEventListener('click', () => { historyFilter = historyFilter === 'nolabel' ? 'all' : 'nolabel'; loadHistory(); });
 $('#fordFilter').addEventListener('change', () => loadHistory());
@@ -1135,6 +1117,7 @@ $('#historySearch').addEventListener('input', () => { clearTimeout(historyTimer)
 async function loadHistory() {
   const q = $('#historySearch').value.trim();
   $('#devlogFilter').classList.toggle('active', historyFilter === 'log');
+  $('#allFilter').classList.toggle('active', historyFilter === 'all');
   if (historyFilter === 'log') {
     // Device log: every change to any device list, newest first; the search finds a serial's whole story.
     const log = await api('GET', `/api/device-log?q=${encodeURIComponent(q)}`);
@@ -1143,7 +1126,12 @@ async function loadHistory() {
     const box = clear($('#historyList'));
     box.append(el('p', { class: 'small muted' }, 'Every device added, removed, shipped with a label, voided or deleted. Entries are kept for good and cannot be changed or deleted.'));
     if (!log.length) box.append(el('div', { class: 'empty' }, q ? 'Nothing in the log matches that search.' : 'Nothing logged yet. Changes to device lists show up here from now on.'));
-    for (const e of log) box.append(deviceLogItem(e, devHelpers));
+    let day = '';
+    for (const e of log) {
+      const h = dayHeading(e.at);
+      if (h !== day) { day = h; box.append(el('h3', { class: 'hist-day' }, h)); }
+      box.append(deviceLogItem(e, devHelpers));
+    }
     return;
   }
   const ford = historyFilter === 'nolabel' ? $('#fordFilter').value : '';
@@ -1153,23 +1141,23 @@ async function loadHistory() {
   ]);
   let list = ships.filter((s) => s.status !== 'quote');
   const nb = $('#nolabelFilter');
-  nb.textContent = `No label (${lists.length})`;
+  nb.replaceChildren('No label', el('em', { class: 'count' }, String(lists.length)));
   nb.classList.toggle('active', historyFilter === 'nolabel');
   $('#fordFilter').classList.toggle('hidden', historyFilter !== 'nolabel');
   const delayed = list.filter(isDelayed);
   const transit = list.filter(isInTransit);
   const fb = $('#delayedFilter');
-  fb.textContent = `Delayed (${delayed.length})`;
+  fb.replaceChildren('Delayed', delayed.length ? el('em', { class: 'count bad' }, String(delayed.length)) : '');
   fb.classList.toggle('active', historyFilter === 'delayed');
   const tb = $('#transitFilter');
-  tb.textContent = `In transit (${transit.length})`;
+  tb.replaceChildren('In transit', el('em', { class: 'count' }, String(transit.length)));
   tb.classList.toggle('active', historyFilter === 'transit');
   if (historyFilter === 'delayed') list = delayed;
   if (historyFilter === 'transit') list = transit;
   const entries = [
     ...(historyFilter === 'nolabel' ? [] : list.map((s) => ({ t: s.created_at, node: () => historyItem(s, loadHistory) }))),
     ...(['all', 'nolabel'].includes(historyFilter) ? lists.map((d) => ({ t: d.updated_at, node: () => deviceListItem(d, devHelpers, {
-      isAdmin: () => cfg?.user?.role === 'admin', onOpen: (full) => openDevlistEditor(full), onDeleted: () => loadHistory() }) })) : []),
+      isAdmin: () => cfg?.user?.role === 'admin', onOpen: (full) => openDevlistEditor(full), onDeleted: () => loadHistory(), more: moreMenu }) })) : []),
   ].sort((a, b) => b.t - a.t);
   const box = clear($('#historyList'));
   if (!entries.length) {
@@ -1178,55 +1166,101 @@ async function loadHistory() {
         : 'No shipments yet. Labels you buy and device lists you make show up here.'));
     return;
   }
-  for (const e of entries) box.append(e.node());
+  let day = '';
+  for (const e of entries) {
+    const h = dayHeading(e.t);
+    if (h !== day) { day = h; box.append(el('h3', { class: 'hist-day' }, h)); }
+    box.append(e.node());
+  }
 }
 
 /** One shipment in History (also used under a customer). `reload` redraws the list it sits in. */
 function historyItem(s, reload) {
-    const trackOut = el('div', { class: 'small muted' });
-    const trackSpan = el('span', {}, trackLine(s.tracking_status, s.tracking_updated_at));
-    return el('div', { class: 'list-item' },
-      el('div', { class: 'top' },
-        el('span', {}, el('span', { class: `status ${s.status}` }, s.status), ' ', whoEls(s, 'RETURN · ')),
-        el('span', { class: 'muted small' }, fmtDate(s.created_at))),
-      deliveryBadge(s),
-      el('div', { class: 'muted small' }, `${s.recipient.city}, ${s.recipient.state} · order ${s.order_number || '—'} · ${s.carrier || ''} ${s.service || ''}${s.selected_rate?.account_label ? ` (${s.selected_rate.account_label})` : ''} ${s.amount ? money(withFee(s.amount, s), s.currency) + (serviceFee(s) ? ` (${feeNote(s.amount, s, s.currency)})` : '') : ''}${s.test_mode ? ' · TEST' : ''}${s.created_by ? ' · ' + s.created_by : ''}`),
-      s.tracking_number ? el('div', { class: 'small' }, 'Tracking: ', s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number,
-        trackSpan) : null,
-      s.status === 'error' && s.notes ? msg('bad', s.notes) : null,
-      trackOut,
-      s.status === 'purchased' ? el('div', { class: 'row wrap' },
-        labelLinks(s),
-        deviceListButtons(s, reload, true),
-        el('button', { onclick: (e) => busy(e.target, async () => {
-          const r = await api('POST', `/api/shipments/${s.id}/track`);
-          trackSpan.textContent = trackLine(r.tracking.status, Date.now());
-          clear(trackOut).append(`${r.tracking.details || trackWords(r.tracking.status)}${r.tracking.eta ? ' · ETA ' + new Date(r.tracking.eta).toLocaleDateString() : ''}`);
-        }) }, 'Track'),
-        clearDelayBtn(s, reload),
-        el('button', { onclick: () => reship(s) }, 'Reship'),
-        s.kind === 'outbound' ? el('button', { onclick: () => startReturnFor(s) }, 'Return label') : null,
-        el('button', { onclick: async () => { showTab('rma'); await rmaTab.startFrom(s); } }, 'Start RMA'),
-        el('button', { class: 'danger', onclick: (e) => busy(e.target, async () => {
-          if (!confirm('Void this label and request a refund? Only do this if it has not been used.')) return;
-          await api('POST', `/api/shipments/${s.id}/void`);
-          reload();
-        }) }, 'Void'))
-      : s.status === 'voided' ? el('div', { class: 'row wrap' }, el('button', { onclick: () => reship(s) }, 'Reship'),
-        el('button', { class: 'danger', onclick: (e) => busy(e.target, async () => {
-          const n = s.device_list?.rows?.length || 0;
-          if (!confirm(`Delete this voided label (${s.tracking_number || 'order ' + (s.order_number || '—')}) from history?${n ? ` Its device list (${n}) goes with it.` : ''}`)) return;
-          await api('DELETE', `/api/shipments/${s.id}`);
-          toast('Voided label deleted');
-          reload();
-        }) }, 'Delete'))
-      : s.status === 'error' ? el('div', { class: 'row wrap' },
-        el('button', { onclick: () => reship(s) }, 'Try again'),
-        el('button', { class: 'danger', onclick: async () => {
-          if (!confirm('Delete this failed label attempt from history?')) return;
-          await api('DELETE', `/api/shipments/${s.id}`);
-          reload();
-        } }, 'Delete')) : null);
+  const trackOut = el('div', { class: 'small muted' });
+  const trackSpan = el('span', { class: 'muted' }, trackLine(s.tracking_status, s.tracking_updated_at));
+  const n = s.device_list?.rows?.length || 0;
+  const labels = s.selected_rate?.label_urls?.length || (s.label_url ? 1 : 0);
+  const zpl = s.label_file_type === 'ZPLII';
+  const btn = (label, onclick, cls = '') => el('button', { class: `btn small ${cls}`.trim(), type: 'button', onclick }, label);
+  const link = (label, href, extra = {}) => el('a', { class: 'btn small', href, ...extra }, label);
+  const track = btn('Track', (e) => busy(e.target, async () => {
+    const r = await api('POST', `/api/shipments/${s.id}/track`);
+    trackSpan.textContent = trackLine(r.tracking.status, Date.now());
+    clear(trackOut).append(`${r.tracking.details || trackWords(r.tracking.status)}${r.tracking.eta ? ' · ETA ' + new Date(r.tracking.eta).toLocaleDateString() : ''}`);
+  }));
+  const devices = btn(n ? `Devices (${n})` : 'Add devices', () => openShipmentDevlist(s));
+  const delBtn = (what, extra = '') => el('button', { class: 'danger', type: 'button', onclick: (e) => busy(e.target, async () => {
+    if (!confirm(`Delete this ${what} from history?${extra}`)) return;
+    await api('DELETE', `/api/shipments/${s.id}`); toast('Deleted'); reload();
+  }) }, 'Delete');
+  const all = labels > 1 ? ` (${labels})` : '';
+  let actions = [];
+  let more = [];
+  if (s.status === 'purchased') {
+    actions = [
+      labels ? (zpl ? link(`Download label${all}`, `/api/shipments/${s.id}/label`, { download: '' })
+        : link(`Print label${all}`, `/api/shipments/${s.id}/label?view=1`, { target: '_blank', rel: 'noopener' })) : null,
+      track, devices];
+    more = [
+      labels && !zpl ? el('a', { href: `/api/shipments/${s.id}/label`, download: '' }, `Download label${all}`) : null,
+      /^https:\/\//.test(s.selected_rate?.commercial_invoice_url || '') ? el('a', { href: s.selected_rate.commercial_invoice_url, target: '_blank', rel: 'noopener' }, 'Customs invoice') : null,
+      n ? el('a', { href: `/api/shipments/${s.id}/devices.xlsx`, download: '' }, 'Download device list') : null,
+      clearDelayBtn(s, reload),
+      el('button', { type: 'button', onclick: () => reship(s) }, 'Reship'),
+      s.kind === 'outbound' ? el('button', { type: 'button', onclick: () => startReturnFor(s) }, 'Return label') : null,
+      el('button', { type: 'button', onclick: async () => { showTab('rma'); await rmaTab.startFrom(s); } }, 'Start RMA'),
+      el('button', { class: 'danger', type: 'button', onclick: (e) => busy(e.target, async () => {
+        if (!confirm('Void this label and request a refund? Only do this if it has not been used.')) return;
+        await api('POST', `/api/shipments/${s.id}/void`);
+        reload();
+      }) }, 'Void label'),
+    ];
+  } else if (s.status === 'voided') {
+    actions = [btn('Reship', () => reship(s)), n ? devices : null];
+    more = [n ? el('a', { href: `/api/shipments/${s.id}/devices.xlsx`, download: '' }, 'Download device list') : null,
+      delBtn(`voided label (${s.tracking_number || 'order ' + (s.order_number || '—')})`, n ? ` Its device list (${n}) goes with it.` : '')];
+  } else if (s.status === 'error') {
+    actions = [btn('Try again', () => reship(s))];
+    more = [delBtn('failed label attempt')];
+  }
+  const fee = s.amount ? money(withFee(s.amount, s), s.currency) + (serviceFee(s) ? ` (${feeNote(s.amount, s, s.currency)})` : '') : '';
+  const meta = [
+    [s.recipient.city, s.recipient.state].filter(Boolean).join(', '),
+    s.order_number ? `Order ${s.order_number}` : '',
+    [s.carrier, s.service].filter(Boolean).join(' ') + (s.selected_rate?.account_label ? ` (${s.selected_rate.account_label})` : ''),
+    fee, s.test_mode ? 'TEST' : '', s.created_by || '',
+  ].filter((x) => x && x.trim()).join(' · ');
+  return el('div', { class: `list-item hrow ${s.status}` },
+    el('div', { class: 'top' },
+      el('span', { class: 'hrow-title' }, el('span', { class: `status ${s.status}` }, s.status === 'purchased' ? 'Label' : s.status), ' ', whoEls(s, 'RETURN · ')),
+      el('span', { class: 'muted small' }, fmtTime(s.created_at))),
+    el('div', { class: 'muted small' }, meta),
+    (s.delivery || s.tracking_number) ? el('div', { class: 'hrow-track small' }, deliveryBadge(s),
+      s.tracking_number ? el('span', {}, el('span', { class: 'muted' }, 'Tracking '), s.tracking_url ? el('a', { href: s.tracking_url, target: '_blank', rel: 'noopener' }, s.tracking_number) : s.tracking_number, ' ', trackSpan) : null) : null,
+    s.status === 'error' && s.notes ? msg('bad', s.notes) : null,
+    trackOut,
+    actions.length || more.length ? el('div', { class: 'hrow-actions' }, ...actions, moreMenu(more)) : null);
+}
+const fmtTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+/** “More ▾” menu for the less used actions (keeps each History row to a few buttons). */
+function moreMenu(items) {
+  items = items.filter(Boolean);
+  if (!items.length) return null;
+  for (const i of items) i.classList.add('more-item');
+  return el('details', { class: 'more' }, el('summary', { class: 'btn small' }, 'More ▾'), el('div', { class: 'more-menu' }, ...items));
+}
+// Only one More menu open; a click elsewhere (or on an item) closes it.
+document.addEventListener('click', (e) => {
+  for (const d of document.querySelectorAll('details.more[open]')) {
+    if (!d.contains(e.target) || e.target.closest('.more-item')) d.open = false;
+  }
+});
+/** History is grouped by day: Today, Yesterday, then the date. */
+function dayHeading(ms) {
+  const d = new Date(ms); const t = new Date(); const y = new Date(); y.setDate(t.getDate() - 1);
+  const same = (a, b) => a.toDateString() === b.toDateString();
+  return same(d, t) ? 'Today' : same(d, y) ? 'Yesterday'
+    : d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', ...(d.getFullYear() !== t.getFullYear() ? { year: 'numeric' } : {}) });
 }
 
 // Reship: start a new shipment to the same address with the same devices and
