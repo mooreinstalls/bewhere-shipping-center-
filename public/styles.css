@@ -638,3 +638,6 @@ details.devlist summary { cursor: pointer; font-size: 13px; color: var(--ink-2);
 .devlist-add-row input { flex: 1 1 150px; min-width: 0; }
 .devlist-type { margin: 4px 0 0; }
 .linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; min-height: 0; }
+.devlist-editor { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0 0 16px; background: var(--panel); }
+.status.nolabel { background: #e8f0fe; color: #1a4fa8; }
+#fordFilter { width: auto; }

@@ -1,5 +1,5 @@
 import { arrivalDate, fmtDay } from '/dates.js';
-import { initDeviceList, mountDeviceList } from '/devicelist.js';
+import { initDeviceListEditor, deviceListItem, mountDeviceList } from '/devicelist.js';
 import { setPrefixes, mountPrefixSettings } from '/prefixes.js';
 import { mount3d } from '/pack3d.js';
 import { initRma } from '/rma.js';
@@ -81,7 +81,19 @@ const calc = { qty: {}, mode: 'auto', packages: [] };
 
 // ======================= DEVICE LIST (module: /devicelist.js) =======================
 const devHelpers = { $, el, clear, msg, table, busy, api, toast };
-const devicesTab = initDeviceList(devHelpers, { woFallback: () => $('#orderNumber').value, isAdmin: () => cfg?.user?.role === 'admin' });
+// Device lists for devices shipped without a label (Ford, freight…): made and kept in History.
+const devicesTab = initDeviceListEditor(devHelpers, $('#devicesMount'), {
+  woFallback: () => $('#orderNumber').value,
+  onSaved: () => loadHistory(),
+});
+function openDevlistEditor(saved) {
+  $('#devlistEditor').classList.remove('hidden');
+  if (saved) { devicesTab.open(saved); $('#devlistEditorTitle').textContent = `Device list ${saved.wo} (no label)`; }
+  else { devicesTab.reset(); devicesTab.prefill(); $('#devlistEditorTitle').textContent = 'New device list (no label)'; setTimeout(() => devicesTab.focus(), 0); }
+  $('#devlistEditor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+$('#newDevlistBtn').addEventListener('click', () => openDevlistEditor(null));
+$('#devlistEditorClose').addEventListener('click', () => $('#devlistEditor').classList.add('hidden'));
 // Customs (own module): shown when the package crosses a border.
 const shipFromCountry = () => {
   const sf = ship.shipFrom || {};
@@ -257,7 +269,7 @@ function renderMode() {
 }
 
 // ======================= tabs =======================
-const TITLES = { home: 'Home', ship: 'New shipment', pack: 'Packing calculator', drafts: 'Drafts', devices: 'Device list', rma: 'RMAs', customers: 'Customers', quotes: 'Saved quotes', history: 'Shipment history', settings: 'Settings' };
+const TITLES = { home: 'Home', ship: 'New shipment', pack: 'Packing calculator', drafts: 'Drafts', devices: 'Device list', rma: 'RMAs', customers: 'Customers', quotes: 'Saved quotes', history: 'History', settings: 'Settings' };
 $$('.nav button').forEach((b) => b.addEventListener('click', () => {
   // After a label is bought, "New shipment" starts a clean page (like the Home tile).
   if (b.dataset.tab === 'ship' && ship.finished) resetShip();
@@ -274,6 +286,7 @@ $$('[data-go]').forEach((b) => b.addEventListener('click', () => {
   } else showTab(go);
 }));
 function showTab(name) {
+  if (name === 'devices') { showTab('history'); openDevlistEditor(null); return; } // the old Device list tab is in History now
   $$('.nav button').forEach((x) => x.classList.toggle('active', x.dataset.tab === name));
   $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== `tab-${name}`));
   $('#pageTitle').textContent = name === 'ship' && ship.kind === 'return' ? 'Return label' : name === 'home' && cfg ? `Welcome back, ${cfg.user.username}` : TITLES[name];
@@ -283,7 +296,6 @@ function showTab(name) {
   if (name === 'customers') loadCustomers();
   if (name === 'history') loadHistory();
   if (name === 'rma') rmaTab.load();
-  if (name === 'devices') { devicesTab.prefill(); devicesTab.loadSaved(); setTimeout(() => devicesTab.focus(), 0); }
   if (name === 'settings') renderSettings();
   window.scrollTo(0, 0);
 }
@@ -1087,9 +1099,11 @@ async function openQuote(s) {
 
 // ======================= HISTORY =======================
 let historyTimer;
-let historyFilter = 'all'; // all | transit | delayed
+let historyFilter = 'all'; // all | transit | delayed | nolabel
 $('#delayedFilter').addEventListener('click', () => { historyFilter = historyFilter === 'delayed' ? 'all' : 'delayed'; loadHistory(); });
 $('#transitFilter').addEventListener('click', () => { historyFilter = historyFilter === 'transit' ? 'all' : 'transit'; loadHistory(); });
+$('#nolabelFilter').addEventListener('click', () => { historyFilter = historyFilter === 'nolabel' ? 'all' : 'nolabel'; loadHistory(); });
+$('#fordFilter').addEventListener('change', () => loadHistory());
 // On the way = bought, not delivered/returned, not delayed (delayed has its own count).
 const isDelayed = (s) => s.status === 'purchased' && ['delayed', 'problem'].includes(s.delivery?.state);
 const isInTransit = (s) => s.status === 'purchased' && ['on_schedule', 'unknown'].includes(s.delivery?.state);
@@ -1101,9 +1115,19 @@ function clearDelayBtn(s, after) {
 }
 function openHistory(filter) { historyFilter = filter; $('#historySearch').value = ''; showTab('history'); }
 $('#historySearch').addEventListener('input', () => { clearTimeout(historyTimer); historyTimer = setTimeout(loadHistory, 300); });
+// History = labels bought here + device lists for devices shipped without a label, newest first.
 async function loadHistory() {
   const q = $('#historySearch').value.trim();
-  let list = (await api('GET', `/api/shipments?q=${encodeURIComponent(q)}`)).filter((s) => s.status !== 'quote');
+  const ford = historyFilter === 'nolabel' ? $('#fordFilter').value : '';
+  const [ships, lists] = await Promise.all([
+    api('GET', `/api/shipments?q=${encodeURIComponent(q)}`),
+    api('GET', `/api/device-lists?q=${encodeURIComponent(q)}&ford=${ford}`).catch(() => []),
+  ]);
+  let list = ships.filter((s) => s.status !== 'quote');
+  const nb = $('#nolabelFilter');
+  nb.textContent = `No label (${lists.length})`;
+  nb.classList.toggle('active', historyFilter === 'nolabel');
+  $('#fordFilter').classList.toggle('hidden', historyFilter !== 'nolabel');
   const delayed = list.filter(isDelayed);
   const transit = list.filter(isInTransit);
   const fb = $('#delayedFilter');
@@ -1114,9 +1138,19 @@ async function loadHistory() {
   tb.classList.toggle('active', historyFilter === 'transit');
   if (historyFilter === 'delayed') list = delayed;
   if (historyFilter === 'transit') list = transit;
+  const entries = [
+    ...(historyFilter === 'nolabel' ? [] : list.map((s) => ({ t: s.created_at, node: () => historyItem(s, loadHistory) }))),
+    ...(['all', 'nolabel'].includes(historyFilter) ? lists.map((d) => ({ t: d.updated_at, node: () => deviceListItem(d, devHelpers, {
+      isAdmin: () => cfg?.user?.role === 'admin', onOpen: (full) => openDevlistEditor(full), onDeleted: () => loadHistory() }) })) : []),
+  ].sort((a, b) => b.t - a.t);
   const box = clear($('#historyList'));
-  if (!list.length) { box.append(el('div', { class: 'empty' }, q ? 'Nothing matches that search.' : 'No shipments yet. Labels you buy show up here.')); return; }
-  for (const s of list) box.append(historyItem(s, loadHistory));
+  if (!entries.length) {
+    box.append(el('div', { class: 'empty' }, q ? 'Nothing matches that search.'
+      : historyFilter === 'nolabel' ? 'No device lists yet. Use “+ Device list (no label)” for devices shipped without a label from here (Ford, freight…).'
+        : 'No shipments yet. Labels you buy and device lists you make show up here.'));
+    return;
+  }
+  for (const e of entries) box.append(e.node());
 }
 
 /** One shipment in History (also used under a customer). `reload` redraws the list it sits in. */

@@ -243,9 +243,10 @@ export function searchShipments({ status, q, limit = 100 } = {}) {
   const args = [];
   if (status) { where.push('status = ?'); args.push(status); }
   if (q) {
-    where.push('(tracking_number LIKE ? OR order_number LIKE ? OR reference LIKE ? OR recipient LIKE ?)');
+    // device_list: a serial / ID / SIM scanned into the search finds the label it went out with.
+    where.push('(tracking_number LIKE ? OR order_number LIKE ? OR reference LIKE ? OR recipient LIKE ? OR device_list LIKE ?)');
     const like = `%${q}%`;
-    args.push(like, like, like, like);
+    args.push(like, like, like, like, like);
   }
   const sql = `SELECT * FROM shipments ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC LIMIT ?`;
   return db.prepare(sql).all(...args, Math.min(Number(limit) || 100, 500)).map(rowToShipment);
