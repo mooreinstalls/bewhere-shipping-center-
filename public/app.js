@@ -618,7 +618,7 @@ function renderPackageEditor(root, packages, onChange, rerender) {
         Object.assign(p, { length: o.length, width: o.width, height: o.height, weight: o.weight, weight_estimated: o.weight_estimated, source: o.source, notes: [o.note], selected_option: oi });
         onChange(); rerender();
       },
-    }, `${oi === 0 ? '★ ' : ''}${dimsTxt(o)} · ${o.source === 'rule' ? 'confirmed' : o.source.startsWith('carton') ? 'carton' : 'computed'} · ${o.fill}% full`));
+    }, `${oi === 0 ? '★ ' : ''}${dimsTxt(o)} · ${o.source === 'polybag' ? 'poly bag' : o.source === 'rule' ? 'confirmed' : o.source.startsWith('carton') ? 'carton' : 'computed'} · ${o.fill}% full`));
 
     const weightField = numInput('weight', 'Weight (lb)');
     const bagBtn = el('button', {
@@ -648,7 +648,7 @@ function renderPackageEditor(root, packages, onChange, rerender) {
 
     root.append(el('div', { class: 'pkg' },
       head,
-      el('div', { class: 'opts' }, options, bagBtn),
+      el('div', { class: 'opts' }, options, (p.options || []).some((o) => o.source === 'polybag') ? null : bagBtn),
       el('div', { class: 'muted small' }, (p.notes || []).join(' · ')),
       el('div', { class: 'dims' }, numInput('length', 'L (in)'), numInput('width', 'W (in)'), numInput('height', 'H (in)'), weightField),
       p.weight_estimated ? el('div', { class: 'est' }, `Estimated weight — weigh the packed ${isPolyBag(p) ? 'bag' : 'box'} and enter the real weight.`) : null,

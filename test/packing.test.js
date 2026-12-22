@@ -57,8 +57,9 @@ test('BeMini carton weight is TBD -> flagged as estimated', () => {
   assert.equal(packages[0].weight_estimated, true);
 });
 
-test('single small device gets a computed box', () => {
-  const { packages } = suggestPackages([{ device: 'BeBat', quantity: 1 }], catalog, settings);
+test('single small device gets a poly bag, or a computed box in Regular boxes mode', () => {
+  assert.equal(suggestPackages([{ device: 'BeBat', quantity: 1 }], catalog, settings).packages[0].source, 'polybag');
+  const { packages } = suggestPackages([{ device: 'BeBat', quantity: 1 }], catalog, settings, 'boxes_only');
   assert.equal(packages.length, 1);
   assert.equal(packages[0].source, 'computed');
   assert.ok(gridCapacity(packages[0], DEFAULT_DEVICES[3]) >= 1);
@@ -78,7 +79,7 @@ test('unknown devices produce a warning, not a guess', () => {
 });
 
 test('new confirmed rules: 7 BeMini -> 10x6x4, 4 BeSol+ -> 10x8x5', () => {
-  let { packages } = suggestPackages([{ device: 'BeMini', quantity: 7 }], catalog, settings);
+  let { packages } = suggestPackages([{ device: 'BeMini', quantity: 7 }], catalog, settings, 'boxes_only');
   assert.equal(dims(packages[0]), '10x6x4');
   assert.equal(packages[0].source, 'rule');
   ({ packages } = suggestPackages([{ device: 'BeSol+', quantity: 4 }], catalog, settings));
@@ -118,4 +119,18 @@ test('saved mixed correction wins and uses confirmed weight when exact', () => {
   assert.equal(dims(packages[0]), '10x8x6');
   assert.equal(packages[0].weight, 2.9);
   assert.equal(packages[0].weight_estimated, false);
+});
+
+test('poly bag first when the devices fit flat in 13x11x2', () => {
+  let { packages } = suggestPackages([{ device: 'BeMini', quantity: 7 }], catalog, settings);
+  assert.equal(dims(packages[0]), '13x11x2');
+  assert.equal(packages[0].source, 'polybag');
+  assert.equal(packages[0].weight_estimated, true);
+  assert.ok(packages[0].options.some((o) => o.source === 'rule'), 'the confirmed box is still offered');
+  // BeSol+ (2.5 in thick) never goes in a 2 in bag.
+  ({ packages } = suggestPackages([{ device: 'BeSol+', quantity: 1 }], catalog, settings));
+  assert.notEqual(packages[0].source, 'polybag');
+  // Factory cartons only: no bags.
+  ({ packages } = suggestPackages([{ device: 'BeMini', quantity: 3 }], catalog, settings, 'factory_only'));
+  assert.ok(packages.every((p) => p.source !== 'polybag'));
 });

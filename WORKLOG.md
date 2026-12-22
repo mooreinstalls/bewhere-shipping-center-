@@ -81,3 +81,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-21 | — | History cleanup: one search + filter bar (All / In transit / Delayed / No label / Device log), grouped by day, each row 2–3 main buttons and a More menu for the rest |
 | 2026-12-21 | — | New shipment cleanup: sticky step bar (tap to jump, ticks when done), shorter help text, smaller file drop, Ship from + Ship date on one row, quieter delete buttons |
 | 2026-12-22 | — | Poly bag 13×11×2 package option (+ Poly bag, and a Poly bag button on each package) on New shipment and Packing |
+| 2026-12-22 | — | Calculator suggests the poly bag first when devices fit (not in Regular boxes / Factory cartons modes) |

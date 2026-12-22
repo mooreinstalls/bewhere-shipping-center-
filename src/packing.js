@@ -8,6 +8,8 @@
 // The result is a suggestion: every package can be overridden before rating.
 
 export const MODES = ['auto', 'factory_only', 'boxes_only'];
+// Poly bag (padded mailer): suggested first whenever the devices fit in one.
+export const POLY_BAG = { length: 13, width: 11, height: 2, tare: 0.05 };
 
 const round1 = (n) => Math.ceil(n * 10) / 10;
 const vol = (o) => o.length * o.width * o.height;
@@ -67,17 +69,23 @@ export function boxOptions(contents, catalog, settings, mode, devMap) {
   const itemsW = itemsWeight(contents, devMap);
   const itemsV = itemsVolume(contents, devMap);
   const opts = [];
-  const add = (box, source, note, rank, weightOverride) => {
+  const add = (box, source, note, rank, weightOverride, boxTare = tare) => {
     const known = weightOverride != null;
     opts.push({
       length: box.length, width: box.width, height: box.height, source, note, rank,
-      weight: known ? weightOverride : round1(itemsW + tare),
+      weight: known ? weightOverride : round1(itemsW + boxTare),
       weight_estimated: !known,
       fill: Math.round((itemsV / vol(box)) * 100),
     });
   };
 
   if (mode !== 'factory_only') {
+    // Poly bag: the devices lie flat in one layer-grid inside 13 × 11 × 2.
+    const bagShare = codes.reduce((t, c) => {
+      const cap = gridCapacity(POLY_BAG, devMap[c]);
+      return t + (cap ? map[c] / cap : Infinity);
+    }, 0);
+    if (bagShare <= 1 && mode !== 'boxes_only') add(POLY_BAG, 'polybag', 'Poly bag 13 × 11 × 2', -0.5, null, POLY_BAG.tare);
     // Confirmed rules.
     if (single) {
       for (const r of catalog.rules.filter((r) => r.device === single && r.max_quantity >= qty)) {
@@ -138,6 +146,8 @@ function maxPerPackage(device, catalog, settings, mode, devMap) {
       const cap = gridCapacity(b, device);
       if (cap > best.cap) best = { cap };
     }
+    const bag = mode === 'boxes_only' ? 0 : gridCapacity(POLY_BAG, device);
+    if (bag > best.cap) best = { cap: bag };
   }
   if (mode !== 'boxes_only') {
     for (const c of catalog.cartons.filter((c) => c.device === device.code)) {

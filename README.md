@@ -121,4 +121,4 @@ Without this, tracking is checked every 4 hours until the first carrier scan, th
 
 Postage itself is billed by the carrier account used (your UPS/FedEx account, or Shippo's).
 
-**Poly bags:** on New shipment and in the Packing calculator, **+ Poly bag** adds a 13 × 11 × 2 in poly bag, and every package has a **Poly bag 13×11×2** button that moves its devices into a bag (weight estimated from the devices plus 0.05 lb until it is weighed). Changing the bag's size turns it back into a box.
+**Poly bags:** on New shipment and in the Packing calculator, **+ Poly bag** adds a 13 × 11 × 2 in poly bag, and every package has a **Poly bag 13×11×2** button that moves its devices into a bag (weight estimated from the devices plus 0.05 lb until it is weighed). Changing the bag's size turns it back into a box. The calculator suggests the poly bag first whenever the devices fit flat in it (BeMini, BeTen, BeBat; not BeSol+ or BeWired+, which are thicker than 2 in), after full factory cartons; boxes stay as the other options. **Regular boxes** mode never suggests a bag, **Factory cartons** neither.
