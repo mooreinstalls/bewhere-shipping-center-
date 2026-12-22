@@ -565,6 +565,22 @@ $('#addPkgBtn').addEventListener('click', () => {
   ship.packages.push(blankPackage());
   renderShipPackages();
 });
+// Poly bag: a padded mailer used in place of a box (13 × 11 × 2 in).
+const POLY_BAG = { length: 13, width: 11, height: 2, tare: 0.05, name: 'Poly bag 13 × 11 × 2' };
+const isPolyBag = (p) => p.source === 'polybag';
+/** Estimated weight of a package's devices in a poly bag (the real weight is entered after weighing). */
+function polyBagWeight(contents) {
+  const w = (contents || []).reduce((t, c) => t + (Number(cfg.catalog.devices.find((d) => d.code === c.device)?.weight) || 0) * c.quantity, 0);
+  return w ? Math.round((w + POLY_BAG.tare) * 10) / 10 : '';
+}
+/** Put a package in a poly bag (keeps its devices; estimates the weight unless it was weighed). */
+function usePolyBag(p) {
+  Object.assign(p, { length: POLY_BAG.length, width: POLY_BAG.width, height: POLY_BAG.height, source: 'polybag', notes: [POLY_BAG.name], selected_option: null });
+  if (p.weight_estimated !== false || !(Number(p.weight) > 0)) Object.assign(p, { weight: polyBagWeight(p.contents), weight_estimated: true });
+  return p;
+}
+const polyBagPackage = () => usePolyBag({ ...blankPackage(), weight: '' });
+$('#addBagBtn').addEventListener('click', () => { ship.packages.push(polyBagPackage()); renderShipPackages(); });
 const blankPackage = () => ({ length: '', width: '', height: '', weight: '', weight_estimated: true, source: 'manual', notes: ['Entered by hand'], contents: [], options: [] });
 
 // ======================= shared package editor =======================
@@ -589,7 +605,8 @@ function renderPackageEditor(root, packages, onChange, rerender) {
       oninput: (e) => {
         p[key] = e.target.value;
         if (key === 'weight') p.weight_estimated = false;
-        p.source = p.source === 'manual' ? 'manual' : 'override';
+        // Changing a poly bag's size makes it a box; changing its weight keeps it a poly bag.
+        p.source = p.source === 'manual' ? 'manual' : isPolyBag(p) && key === 'weight' ? 'polybag' : 'override';
         onChange();
         if (key !== 'weight') changed3d();
       },
@@ -603,6 +620,12 @@ function renderPackageEditor(root, packages, onChange, rerender) {
       },
     }, `${oi === 0 ? '★ ' : ''}${dimsTxt(o)} · ${o.source === 'rule' ? 'confirmed' : o.source.startsWith('carton') ? 'carton' : 'computed'} · ${o.fill}% full`));
 
+    const weightField = numInput('weight', 'Weight (lb)');
+    const bagBtn = el('button', {
+      class: `opt bag ${isPolyBag(p) ? 'sel' : ''}`, type: 'button', title: 'Ship these devices in a 13 × 11 × 2 poly bag instead of a box',
+      onclick: () => { usePolyBag(p); onChange(); rerender(); },
+    }, isPolyBag(p) ? '✓ Poly bag 13×11×2' : 'Poly bag 13×11×2');
+
     const contentsEdit = el('div', { class: 'contents-edit' }, cfg.catalog.devices.map((d) => {
       const c = (p.contents || []).find((x) => x.device === d.code);
       return el('label', {}, d.code, el('input', {
@@ -611,23 +634,24 @@ function renderPackageEditor(root, packages, onChange, rerender) {
           const q = Math.floor(Number(e.target.value)) || 0;
           p.contents = (p.contents || []).filter((x) => x.device !== d.code);
           if (q > 0) p.contents.push({ device: d.code, quantity: q });
+          if (isPolyBag(p) && p.weight_estimated) { p.weight = polyBagWeight(p.contents); weightField.querySelector('input').value = p.weight; }
           onChange();
           changed3d();
-          head.querySelector('.contents').textContent = `Package ${idx + 1}: ${contentsText(p)}`;
+          head.querySelector('.contents').textContent = `${isPolyBag(p) ? 'Poly bag' : 'Package'} ${idx + 1}: ${contentsText(p)}`;
         },
       }));
     }));
 
     const head = el('div', { class: 'head' },
-      el('span', { class: 'contents' }, `Package ${idx + 1}: ${contentsText(p)}`),
+      el('span', { class: 'contents' }, `${isPolyBag(p) ? 'Poly bag' : 'Package'} ${idx + 1}: ${contentsText(p)}`),
       el('button', { class: 'x', 'aria-label': 'Remove package', onclick: () => { packages.splice(idx, 1); onChange(); rerender(); } }, '×'));
 
     root.append(el('div', { class: 'pkg' },
       head,
-      options.length ? el('div', { class: 'opts' }, options) : null,
+      el('div', { class: 'opts' }, options, bagBtn),
       el('div', { class: 'muted small' }, (p.notes || []).join(' · ')),
-      el('div', { class: 'dims' }, numInput('length', 'L (in)'), numInput('width', 'W (in)'), numInput('height', 'H (in)'), numInput('weight', 'Weight (lb)')),
-      p.weight_estimated ? el('div', { class: 'est' }, 'Estimated weight — weigh the packed box and enter the real weight.') : null,
+      el('div', { class: 'dims' }, numInput('length', 'L (in)'), numInput('width', 'W (in)'), numInput('height', 'H (in)'), weightField),
+      p.weight_estimated ? el('div', { class: 'est' }, `Estimated weight — weigh the packed ${isPolyBag(p) ? 'bag' : 'box'} and enter the real weight.`) : null,
       p.contents?.length ? box3d : null,
       el('details', {}, el('summary', { class: 'small' }, 'Edit contents / save as confirmed packing'),
         contentsEdit,
@@ -1001,6 +1025,7 @@ $('#calcBtn').addEventListener('click', (e) => busy(e.target, async () => {
 }));
 $('#calcResetBtn').addEventListener('click', () => { calc.qty = {}; calc.packages = []; renderCalcQty(); renderCalc(); clear($('#calcMsgs')); });
 $('#calcAddPkg').addEventListener('click', () => { calc.packages.push(blankPackage()); renderCalc(); });
+$('#calcAddBag').addEventListener('click', () => { calc.packages.push(polyBagPackage()); renderCalc(); });
 function renderCalc() {
   renderPackageEditor($('#calcPackages'), calc.packages, updateCalcTotal, renderCalc);
   updateCalcTotal();
