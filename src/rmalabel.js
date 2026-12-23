@@ -109,8 +109,16 @@ export async function rmaIssueLabel(r, { perDevice = false } = {}) {
 
   function header(cont = false) {
     page.drawRectangle({ x: 0, y: H - 40, width: W, height: 40, color: BLACK });
-    page.drawText(safe(r.rma_number), { x: M, y: H - 27, size: 18, font: bold, color: rgb(1, 1, 1) });
+    // "CASE / RMA #" in front of the number, so it is clear what the number is.
+    const pre = 'CASE / RMA #';
     const tag = cont ? 'continued' : 'RETURNED DEVICE ISSUES';
+    const num = safe(r.rma_number);
+    const x = M + bold.widthOfTextAtSize(pre, 9) + 4;
+    // A long number gets smaller so it never runs into the title.
+    const room = W - M - bold.widthOfTextAtSize(tag, 8) - 10 - x;
+    const size = Math.max(8, Math.min(18, 18 * room / Math.max(1, bold.widthOfTextAtSize(num, 18))));
+    page.drawText(pre, { x: M, y: H - 25, size: 9, font: bold, color: rgb(1, 1, 1) });
+    page.drawText(num, { x, y: H - 20 - size / 3, size, font: bold, color: rgb(1, 1, 1) });
     page.drawText(tag, { x: W - M - bold.widthOfTextAtSize(tag, 8), y: H - 24, size: 8, font: bold, color: rgb(1, 1, 1) });
     y = H - 40 - 8;
   }
@@ -152,7 +160,7 @@ export async function rmaIssueLabel(r, { perDevice = false } = {}) {
 
   // Footer on every page: page x of n.
   pages.forEach((p, n) => {
-    const f = `${safe(r.rma_number)} - page ${n + 1} of ${pages.length}`;
+    const f = `Case / RMA # ${safe(r.rma_number)} - page ${n + 1} of ${pages.length}`;
     p.drawText(f, { x: W - M - reg.widthOfTextAtSize(f, 7), y: M - 6, size: 7, font: reg, color: BLACK });
   });
   return Buffer.from(await pdf.save());
