@@ -55,3 +55,30 @@ test('support report lists every device with its result', () => {
     items: [{ serial: 'BSPAC41253129333167', device: 'BeSol+', result: 'Repairable - can go back to client', finding: 'Loose battery connector' }] });
   assert.match(txt, /BSPAC41253129333167 — Repairable - can go back to client: Loose battery connector/);
 });
+
+import { parseEmailCustomer } from '../public/rma.js';
+
+test('customer details from labeled lines and an address block', () => {
+  const c = parseEmailCustomer(`From: Support <support@bewhere.com>
+Hi Cliff,
+
+Customer: Acme Fleet Services
+Contact: Jo Lee
+Phone: (214) 555-0182
+Email: jo.lee@acmefleet.com
+
+Ship to:
+1200 Elm St Suite 4
+Dallas, TX 75201
+
+Device BSPAC41253129333167 arrived on Friday.
+Thanks, Dana | dana@bewhere.com`);
+  assert.deepEqual(c, { company: 'Acme Fleet Services', name: 'Jo Lee', phone: '(214) 555-0182', email: 'jo.lee@acmefleet.com',
+    street1: '1200 Elm St Suite 4', city: 'Dallas', state: 'TX', zip: '75201', country: 'US' });
+});
+
+test('Canadian address on one line; BeWhere and our own emails skipped; nothing guessed', () => {
+  const c = parseEmailCustomer('Client - Northern Haul Ltd\nAddress: 55 King St W, Toronto, ON M5K 1A1\nCc: cliff@mooreinstalls.com');
+  assert.deepEqual(c, { company: 'Northern Haul Ltd', street1: '55 King St W', city: 'Toronto', state: 'ON', zip: 'M5K 1A1', country: 'CA' });
+  assert.deepEqual(parseEmailCustomer('This device BSPAC41253129333167 arrived on Friday. Tracking number: 879801292560\nsupport@bewhere.com'), {});
+});

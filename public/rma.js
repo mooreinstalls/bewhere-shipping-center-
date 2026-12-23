@@ -114,6 +114,48 @@ export function parseRmaEmail(text, now = new Date()) {
   return { serials, tracking: [...trk], arrived, arrivedText, caseNumber, request: t.trim().replace(/\n{3,}/g, '\n\n') };
 }
 
+const PROVINCES = ['AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'QC', 'SK', 'YT'];
+const OUR_DOMAINS = /@(bewhere\.com|mooreinstalls\.com)\b/i;
+/**
+ * Customer details written in an email: labeled lines ("Customer:", "Contact:",
+ * "Phone:", "Email:", "Address:") and an address block ending in "City, ST ZIP".
+ * BeWhere's and our own email addresses are skipped. Nothing is guessed.
+ */
+export function parseEmailCustomer(text) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n').map((l) => l.replace(/^[>\s*•-]+/, '').trim());
+  const c = {};
+  const val = (re) => { for (const l of lines) { const m = re.exec(l); if (m && m[m.length - 1].trim()) return m[m.length - 1].trim().replace(/[.;,]$/, ''); } return ''; };
+  c.company = val(/^(?:end\s+)?(?:customer|client|company|account|business)(?:\s+name)?\s*[:–-]\s*(.+)$/i);
+  c.name = val(/^(?:contact(?:\s+name)?|customer\s+contact|name|attn\.?|attention)\s*[:–-]\s*(.+)$/i);
+  const phone = val(/^(?:phone|tel(?:ephone)?|cell|mobile)\s*(?:#|no\.?|number)?\s*[:–-]?\s*(\+?[\d(][\d\s().+-]{6,}\d)/i);
+  if (phone) c.phone = phone;
+  // Email: a labeled one, else any address that is not BeWhere's or ours (and not in From/To/Cc lines).
+  let email = val(/^e-?mail(?:\s+address)?\s*[:–-]\s*<?([^\s<>]+@[^\s<>]+?)>?$/i);
+  if (!email) {
+    for (const l of lines) {
+      if (/^(from|to|cc|bcc|sent|reply-to)\s*:/i.test(l)) continue;
+      const m = /[\w.+-]+@[\w-]+(\.[\w-]+)+/.exec(l);
+      if (m && !OUR_DOMAINS.test(m[0])) { email = m[0]; break; }
+    }
+  }
+  if (email && !OUR_DOMAINS.test(email)) c.email = email.toLowerCase();
+  // Address: "City, ST 12345" (US) or "City, ON A1A 1A1" (Canada), the street on the line before or the same line.
+  const cityRe = /^(?:(.*\d.*?),\s*)?([A-Za-z][A-Za-z .'-]+?),?\s+([A-Z]{2})\.?,?\s+(\d{5}(?:-\d{4})?|[A-Z]\d[A-Z]\s?\d[A-Z]\d)(?:,?\s*(USA?|United States|Canada))?$/i;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i].replace(/^(?:ship\s+to|address|shipping\s+address|return\s+address)\s*[:–-]\s*/i, '');
+    const m = cityRe.exec(l);
+    if (!m) continue;
+    const prev = (lines[i - 1] || '').replace(/^(?:ship\s+to|address|shipping\s+address)\s*[:–-]\s*/i, '');
+    const street = m[1] || (/^\d+\s+\S/.test(prev) || /^(p\.?o\.?\s+box|suite|unit|ste)\b/i.test(prev) ? prev : '');
+    if (!street) continue;
+    const st = m[3].toUpperCase();
+    Object.assign(c, { street1: street.replace(/,$/, ''), city: m[2].trim(), state: st, zip: m[4].toUpperCase(),
+      country: /canada/i.test(m[5] || '') || PROVINCES.includes(st) || /[A-Z]/i.test(m[4]) ? 'CA' : 'US' });
+    break;
+  }
+  return Object.fromEntries(Object.entries(c).filter(([, v]) => v));
+}
+
 /** Plain text for BeWhere support: paste into an email or ticket. */
 export function supportReport(r) {
   const at = r.stage_at || {};
@@ -439,6 +481,60 @@ export function initRma(h, hooks) {
         el('div', { class: 'row wrap' }, el('button', { class: 'btn primary', type: 'button', onclick: (e) => busy(e.target, fillFromEmail) }, 'Fill in from email')),
         emailMsg) : null,
       el('label', {}, 'What BeWhere asked / what to look for', f.request));
+    /**
+     * Customer for an email: what the email says, then the label (or no-label device list)
+     * the serial went out on, then the saved customer with that company / email.
+     * Only empty boxes are filled. Returns lines saying where each part came from.
+     */
+    async function fillCustomer(r, text) {
+      const said = [];
+      const empty = (k) => !cust[k]?.value.trim() || (k === 'country' && cust[k].value.trim() === 'US' && !cust.street1.value.trim());
+      const put = (a, from) => {
+        const got = Object.keys(cust).filter((k) => a[k] && empty(k));
+        for (const k of got) { cust[k].value = a[k]; cust[k].classList.remove('missing'); }
+        const ORDER = ['company', 'name', 'street1', 'phone', 'email'];
+        const shown = ORDER.filter((k) => got.includes(k)).map((k) => ({ street1: 'address', name: 'contact' }[k] || k));
+        if (shown.length) said.push(`${shown.join(', ')} ${from}`);
+        if (got.some((k) => ADDRESS.some(([x]) => x === k))) addrDetails.open = true;
+        return got.length;
+      };
+      put(parseEmailCustomer(text), 'from the email');
+      // Where did this device go? The newest label (or device list) with the serial.
+      for (const sn of r.serials) {
+        try {
+          const ships = (await api('GET', `/api/shipments?q=${encodeURIComponent(sn)}`))
+            .filter((s) => ['purchased', 'voided'].includes(s.status) && s.kind !== 'return'
+              && (s.device_list?.rows || []).some((row) => row.some((v) => String(v).toUpperCase() === sn)))
+            .sort((a, b) => b.created_at - a.created_at);
+          const s = ships[0];
+          if (s) {
+            const sameCo = !cust.company.value.trim() || (s.recipient.company || '').toLowerCase() === cust.company.value.trim().toLowerCase();
+            if (sameCo) put({ ...s.recipient }, `from the label ${sn} shipped on (${fmtDay(dayKeyOf(new Date(s.created_at)))}${s.order_number ? `, order ${s.order_number}` : ''}, to ${who(s.recipient)})`);
+            if (s.order_number && !f.order_number.value.trim()) f.order_number.value = s.order_number;
+            break;
+          }
+          const lists = (await api('GET', `/api/device-lists?q=${encodeURIComponent(sn)}`)) || [];
+          const d = lists[0];
+          if (d) {
+            if (d.customer) put({ company: d.customer }, `from device list ${d.wo} (${sn} is on it)`);
+            if (d.wo && !f.order_number.value.trim()) f.order_number.value = d.wo;
+            break;
+          }
+        } catch { /* lookups are a help, not required */ }
+      }
+      // The saved customer with that company or email fills in the rest of the address.
+      const key = cust.email.value.trim() || cust.company.value.trim();
+      if (key && empty('street1')) {
+        try {
+          const k = key.toLowerCase();
+          const hits = (await api('GET', `/api/customers?q=${encodeURIComponent(key)}`))
+            .filter((c) => (c.email || '').toLowerCase() === k || (c.company || '').toLowerCase() === k);
+          if (hits.length === 1) put(hooks.pickToAddress(hits[0]), `from saved customer ${who(hits[0])}`);
+          else if (hits.length > 1) said.push(`${hits.length} saved customers match "${key}": pick one below`);
+        } catch { /* optional */ }
+      }
+      return said;
+    }
     async function fillFromEmail() {
       const r = parseRmaEmail(emailText.value);
       clear(emailMsg);
@@ -449,13 +545,16 @@ export function initRma(h, hooks) {
       if (r.arrived) { f.opened_on.value = r.arrived; f.received_on.value = r.arrived; f.received_on.disabled = false; stage = 'received'; f.awaiting.checked = false; drawSteps(); }
       if (!f.request.value.trim()) f.request.value = r.request;
       if (r.caseNumber && !f.rma_number.value.trim()) { f.rma_number.value = r.caseNumber; f.rma_number.classList.remove('missing'); }
+      const custFound = await fillCustomer(r, emailText.value);
       const found = [
         r.serials.length ? `${plural(items.length - before, 'serial')} added (${r.serials.join(', ')})` : 'No serial number found: scan or type it below',
         r.tracking.length ? `tracking ${r.tracking.join(', ')}` : null,
         r.arrived ? `arrived ${r.arrivedText} (${fmtDay(r.arrived)}): set as the Opened and Received date` : null,
         r.caseNumber ? `case # ${r.caseNumber}` : 'no RMA / case number in the email: type yours',
       ].filter(Boolean).join(' · ');
-      emailMsg.append(msg(r.serials.length ? 'ok' : 'warn', found + '. Check them, then pick the customer and save.'));
+      emailMsg.append(msg(r.serials.length ? 'ok' : 'warn', found + '.'));
+      emailMsg.append(custFound.length ? msg('ok', `Customer filled in: ${custFound.join('; ')}. Check it before saving.`)
+        : msg('warn', 'No customer in the email, and the serial was not found on a label or device list: pick the customer below.'));
       // Already on another RMA? (BeWhere may write again about the same device.)
       for (const sn of r.serials) {
         try {
