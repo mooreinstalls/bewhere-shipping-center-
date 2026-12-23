@@ -733,3 +733,26 @@ details.more > summary::-webkit-details-marker { display: none; }
 .rma-actions { margin-top: 16px; }
 @media (max-width: 640px) { .rma-prio-filter { margin-left: 0; } }
 .rma-email-in { display: grid; gap: 10px; }
+/* RMA photos per device, serial suggestions, log */
+.rma-item .rma-thumbs { grid-column: 1 / -1; }
+.rma-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px 28px; }
+.rma-thumb { position: relative; width: 72px; height: 72px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: #f4f4f7; }
+.rma-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rma-thumb.pending { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.rma-thumb .x { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; min-height: 0; padding: 0; border-radius: 99px; font-size: 13px; line-height: 1; background: rgba(255,255,255,.92); }
+.rma-item-photos { align-self: end; }
+.rma-photo-btn { white-space: nowrap; }
+.rma-sugg { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rma-quicklog { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.rma-logadd { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.rma-logadd input { margin: 0; }
+.rma-loglist { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; }
+.rma-loglist li { font-size: 14px; }
+.rma-loglist li.manual { font-weight: 600; }
+@media (max-width: 640px) { .rma-logadd { grid-template-columns: 1fr; } .rma-thumbs { margin-left: 0; } }
+.rma-item { grid-template-columns: 26px minmax(0, 1.2fr) minmax(0, .8fr) minmax(0, 1fr) minmax(0, 1.4fr) auto 40px; }
+.rma-item .rma-thumb .x { grid-row: auto; grid-column: auto; }
+@media (max-width: 900px) {
+  .rma-item { grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr) 40px; }
+  .rma-item > .rma-item-photos { grid-column: 2 / 4; }
+}

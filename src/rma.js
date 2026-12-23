@@ -4,6 +4,7 @@
 // using the RMA # as the shipment's Order #, so their tracking shows here
 // without a separate link table.
 import express from 'express';
+import multer from 'multer';
 import { db, rowToShipment } from './db.js';
 import { requireAdmin } from './auth.js';
 import { rmaIssueLabel, rmaBatchLabel } from './rmalabel.js';
@@ -143,7 +144,17 @@ function linkedShipments(rmaNumber, batch = '') {
       test_mode: s.test_mode, delivery: s.delivery,
     }));
 }
-const withLinks = (r) => (r ? { ...r, shipments: linkedShipments(r.rma_number, r.batch) } : r);
+// Photos per device (kept in the database with the RMA); the list shows how many per serial.
+db.exec(`
+CREATE TABLE IF NOT EXISTS rma_photos (
+  id INTEGER PRIMARY KEY, rma_id INTEGER NOT NULL, serial TEXT NOT NULL DEFAULT '',
+  mime TEXT NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL,
+  created_at INTEGER NOT NULL, created_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_rma_photos_rma ON rma_photos(rma_id);
+`);
+const photoList = (rmaId) => db.prepare('SELECT id, serial, mime, size, created_at, created_by FROM rma_photos WHERE rma_id=? ORDER BY id').all(rmaId);
+const withLinks = (r) => (r ? { ...r, shipments: linkedShipments(r.rma_number, r.batch), photos: photoList(r.id) } : r);
 
 export function listRmas({ q = '', stage = '', priority = '' } = {}) {
   const where = [];
@@ -338,8 +349,57 @@ rmaRouter.post('/rmas/:id/tag', wrap((req, res) => {
   res.json(withLinks(save(r.id, cleanRma({ ...r, ...patch, stage }), req.user)));
 }));
 
+// ---------- log entries typed by hand ("Emailed BeWhere support on Dec 22") ----------
+const addLog = (r, entry) => {
+  const log = [...r.log, entry].sort((a, b) => a.t - b.t).slice(-200);
+  db.prepare('UPDATE rmas SET log=?, updated_at=?, updated_by=? WHERE id=?').run(JSON.stringify(log), Date.now(), entry.by, r.id);
+};
+rmaRouter.post('/rmas/:id/log', wrap((req, res) => {
+  const r = getRma(Number(req.params.id));
+  if (!r) throw bad('RMA not found.', 404);
+  const m = str(req.body?.m, 500);
+  if (!m) throw bad('Write what happened.');
+  const on = str(req.body?.on, 10);
+  if (on && (!/^\d{4}-\d{2}-\d{2}$/.test(on) || on > today())) throw bad('Pick a date that is today or earlier.');
+  const now = Date.now();
+  // A past day is logged at noon of that day; today at the current time.
+  const [y, mo, d] = (on || '').split('-').map(Number);
+  const t = on && on !== today() ? new Date(y, mo - 1, d, 12).getTime() : now;
+  addLog(r, { t, by: req.user?.username || '', m, manual: true, ...(t !== now ? { logged: now } : {}) });
+  res.json(withLinks(getRma(r.id)));
+}));
+
+// ---------- photos per device ----------
+const photoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024, files: 10 },
+  fileFilter: (_req, f, cb) => cb(null, /^image\/(jpeg|png|webp|gif|heic|heif)$/.test(f.mimetype)) });
+rmaRouter.post('/rmas/:id/photos', photoUpload.array('photo', 10), wrap((req, res) => {
+  const r = getRma(Number(req.params.id));
+  if (!r) throw bad('RMA not found.', 404);
+  if (!req.files?.length) throw bad('Add a photo (JPEG, PNG, WebP or HEIC).');
+  const serial = str(req.body?.serial, 60);
+  const now = Date.now(); const who = req.user?.username || '';
+  const ins = db.prepare('INSERT INTO rma_photos (rma_id, serial, mime, size, data, created_at, created_by) VALUES (?,?,?,?,?,?,?)');
+  for (const f of req.files) ins.run(r.id, serial, f.mimetype, f.size, f.buffer, now, who);
+  addLog(getRma(r.id), { t: now, by: who, m: `${req.files.length === 1 ? 'Photo' : `${req.files.length} photos`} added${serial ? ` for ${serial}` : ''}` });
+  res.json(withLinks(getRma(r.id)));
+}));
+rmaRouter.get('/rma-photos/:pid', wrap((req, res) => {
+  const p = db.prepare('SELECT mime, data FROM rma_photos WHERE id=?').get(Number(req.params.pid));
+  if (!p) throw bad('Photo not found.', 404);
+  res.type(p.mime).set('Cache-Control', 'private, max-age=86400').send(Buffer.from(p.data));
+}));
+rmaRouter.delete('/rma-photos/:pid', wrap((req, res) => {
+  const p = db.prepare('SELECT id, rma_id, serial FROM rma_photos WHERE id=?').get(Number(req.params.pid));
+  if (!p) throw bad('Photo not found.', 404);
+  db.prepare('DELETE FROM rma_photos WHERE id=?').run(p.id);
+  const r = getRma(p.rma_id);
+  if (r) addLog(r, { t: Date.now(), by: req.user?.username || '', m: `Photo removed${p.serial ? ` (${p.serial})` : ''}` });
+  res.json(withLinks(getRma(p.rma_id)));
+}));
+
 // Only admins delete, so a mis-tap by staff can't lose a return's history.
 rmaRouter.delete('/rmas/:id', requireAdmin, wrap((req, res) => {
+  db.prepare('DELETE FROM rma_photos WHERE rma_id=?').run(Number(req.params.id));
   db.prepare('DELETE FROM rmas WHERE id=?').run(Number(req.params.id));
   res.json({ ok: true });
 }));

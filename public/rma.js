@@ -335,7 +335,7 @@ export function initRma(h, hooks) {
     const types = [...new Set(r.items.map((i) => i.device).filter(Boolean))];
     const inspected = r.items.filter((i) => i.result).length;
     const facts = [r.items.length ? `${plural(r.items.length, 'device')}${types.length ? ` (${types.join(', ')})` : ''}` : 'No devices yet',
-      r.items.length && inspected ? resultSummary(r.items) : null, r.order_number && `order ${r.order_number}`].filter(Boolean).join(' · ');
+      r.items.length && inspected ? resultSummary(r.items) : null, r.photos?.length ? plural(r.photos.length, 'photo') : null, r.order_number && `order ${r.order_number}`].filter(Boolean).join(' · ');
     const pick = el('input', { type: 'checkbox', 'aria-label': `Select ${r.rma_number}`, checked: picked.has(r.id),
       onchange: (e) => { if (e.target.checked) picked.set(r.id, r); else picked.delete(r.id); renderBulk(); } });
     const stepWord = r.awaiting ? TAGS.awaiting : NAMES[r.stage];
@@ -543,6 +543,66 @@ export function initRma(h, hooks) {
       if (/[\s,;]/.test(t.trim())) { e.preventDefault(); addSerials(t); scan.value = ''; }
     });
 
+    // Photos per device: saved RMA → uploaded right away; new RMA → kept until it is saved.
+    let photos = (data.photos || []).slice();
+    const pending = []; // { serial, file, url }
+    const sameSn = (a, b) => String(a || '').toUpperCase() === String(b || '').toUpperCase();
+    async function shrink(file) {
+      // Phone photos are large: send at most 1600 px (JPEG). Anything the browser cannot read goes as it is.
+      try {
+        const bmp = await createImageBitmap(file);
+        const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+        const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
+        return blob ? new File([blob], `${file.name.replace(/\.[^.]+$/, '') || 'photo'}.jpg`, { type: 'image/jpeg' }) : file;
+      } catch { return file; }
+    }
+    async function uploadPhotos(rmaId, serial, files) {
+      const form = new FormData();
+      form.append('serial', serial || '');
+      for (const f of files) form.append('photo', f, f.name);
+      const r = await api('POST', `/api/rmas/${rmaId}/photos`, undefined, { form });
+      photos = r.photos || []; data.log = r.log; drawLog();
+      return r;
+    }
+    function photoPicker(serial) {
+      const pick = el('input', { type: 'file', accept: 'image/*', multiple: true, class: 'hidden' });
+      const btn = el('button', { class: 'btn small rma-photo-btn', type: 'button', title: 'Add photos of this device', onclick: () => pick.click() }, '+ Photo');
+      pick.addEventListener('change', () => busy(btn, async () => {
+        const files = await Promise.all([...pick.files].map(shrink)); pick.value = '';
+        if (!files.length) return;
+        if (data.id) { await uploadPhotos(data.id, serial, files); toast(`${plural(files.length, 'photo')} added`); }
+        else for (const f of files) pending.push({ serial, file: f, url: URL.createObjectURL(f) });
+        renderItems();
+      }).catch((e) => toast(e.message)));
+      return [btn, pick];
+    }
+    function thumbs(serial, { others = false } = {}) {
+      const known = items.map((i) => i.serial);
+      const mine = (p) => (others ? !known.some((k) => sameSn(k, p.serial)) : sameSn(p.serial, serial));
+      const saved = photos.filter(mine).map((p) => el('span', { class: 'rma-thumb' },
+        el('a', { href: `/api/rma-photos/${p.id}`, target: '_blank', rel: 'noopener', title: `${p.serial || 'Photo'} · ${new Date(p.created_at).toLocaleString()}${p.created_by ? ` · ${p.created_by}` : ''}` },
+          el('img', { src: `/api/rma-photos/${p.id}`, alt: `Photo ${p.serial || ''}`, loading: 'lazy' })),
+        el('button', { class: 'x', type: 'button', 'aria-label': 'Remove photo', onclick: (e) => busy(e.target, async () => {
+          if (!confirm('Remove this photo?')) return;
+          const r = await api('DELETE', `/api/rma-photos/${p.id}`);
+          photos = r.photos || []; data.log = r.log; drawLog(); renderItems();
+        }) }, '×')));
+      const waiting = pending.filter((p) => (others ? !known.some((k) => sameSn(k, p.serial)) : sameSn(p.serial, serial))).map((p) => el('span', { class: 'rma-thumb pending', title: 'Uploads when you save' },
+        el('img', { src: p.url, alt: 'New photo' }),
+        el('button', { class: 'x', type: 'button', 'aria-label': 'Remove photo', onclick: () => { pending.splice(pending.indexOf(p), 1); URL.revokeObjectURL(p.url); renderItems(); } }, '×')));
+      return saved.length || waiting.length ? el('div', { class: 'rma-thumbs' }, ...saved, ...waiting) : null;
+    }
+    async function uploadPending(rmaId) {
+      const by = new Map();
+      for (const p of pending) { const k = p.serial || ''; if (!by.has(k)) by.set(k, []); by.get(k).push(p.file); }
+      for (const [serial, files] of by) await uploadPhotos(rmaId, serial, files);
+      for (const p of pending) URL.revokeObjectURL(p.url);
+      pending.length = 0;
+    }
+
     function renderItems() {
       clear(itemsBox);
       countEl.textContent = items.length ? `${plural(items.length, 'device')} · ${resultSummary(items)}` : '';
@@ -554,7 +614,11 @@ export function initRma(h, hooks) {
         el('label', {}, 'Result', el('select', { onchange: (e) => { it.result = e.target.value; countEl.textContent = `${plural(items.length, 'device')} · ${resultSummary(items)}`; } },
           el('option', { value: '' }, 'Not inspected yet'), RESULTS.map((o) => el('option', { value: o, selected: o === it.result }, o)))),
         el('label', { class: 'rma-finding' }, 'What you found', el('input', { list: resList, value: it.finding, autocomplete: 'off', oninput: (e) => { it.finding = e.target.value; } })),
-        el('button', { class: 'x', type: 'button', 'aria-label': `Remove ${it.serial || 'device'}`, onclick: () => { items.splice(i, 1); renderItems(); } }, '×'))));
+        el('div', { class: 'rma-item-photos' }, photoPicker(it.serial)),
+        el('button', { class: 'x', type: 'button', 'aria-label': `Remove ${it.serial || 'device'}`, onclick: () => { items.splice(i, 1); renderItems(); } }, '×'),
+        thumbs(it.serial))));
+      const other = thumbs('', { others: true });
+      if (other) itemsBox.append(el('div', { class: 'small muted' }, 'Other photos (serial changed or removed):'), other);
     }
     renderItems();
 
@@ -637,20 +701,27 @@ export function initRma(h, hooks) {
       const r = parseRmaEmail(emailText.value);
       clear(emailMsg);
       if (!emailText.value.trim()) { emailMsg.append(msg('warn', 'Paste the email first.')); return; }
-      const before = items.length;
-      addSerials(r.serials.join(' '));
+      // Serials in the email are offered, not added: scan the device in your hand (or tap to add).
+      const fresh = r.serials.filter((sn) => !items.some((i) => i.serial.toUpperCase() === sn));
       if (r.tracking.length && !f.inbound_tracking.value.trim()) f.inbound_tracking.value = r.tracking.join(' ');
       if (r.arrived) { f.received_on.value = r.arrived; f.received_on.disabled = false; stage = 'received'; f.awaiting.checked = false; drawSteps(); }
       if (!f.request.value.trim()) f.request.value = r.request;
       if (r.caseNumber && !f.rma_number.value.trim()) { f.rma_number.value = r.caseNumber; f.rma_number.classList.remove('missing'); }
       const custFound = await fillCustomer(r, emailText.value);
       const found = [
-        r.serials.length ? `${plural(items.length - before, 'serial')} added (${r.serials.join(', ')})` : 'No serial number found: scan or type it below',
+        r.serials.length ? `${plural(r.serials.length, 'serial')} in the email (not added: scan the device, or tap it below)` : 'No serial number in the email',
         r.tracking.length ? `tracking ${r.tracking.join(', ')}` : null,
         r.arrived ? `arrived ${r.arrivedText} (${fmtDay(r.arrived)}): set as the Received date` : null,
         r.caseNumber ? `case # ${r.caseNumber}` : 'no RMA / case number in the email: type yours',
       ].filter(Boolean).join(' · ');
       emailMsg.append(msg(r.serials.length ? 'ok' : 'warn', found + '.'));
+      if (fresh.length) {
+        const chips = fresh.map((sn) => el('button', { class: 'btn small', type: 'button', onclick: (e) => { addSerials(sn); e.target.remove(); if (!sugg.querySelector('button.sn')) sugg.remove(); } }, `+ ${sn}`));
+        chips.forEach((c) => c.classList.add('sn'));
+        const sugg = el('div', { class: 'msg info rma-sugg' }, 'Serials in the email: ', ...chips,
+          fresh.length > 1 ? el('button', { class: 'btn small', type: 'button', onclick: () => { addSerials(fresh.join(' ')); sugg.remove(); } }, 'Add all') : '');
+        emailMsg.append(sugg);
+      }
       emailMsg.append(custFound.length ? msg('ok', `Customer filled in: ${custFound.join('; ')}. Check it before saving.`)
         : msg('warn', 'No customer in the email, and the serial was not found on a label or device list: pick the customer below.'));
       // Already on another RMA? (BeWhere may write again about the same device.)
@@ -680,7 +751,36 @@ export function initRma(h, hooks) {
       el('label', { class: 'check' }, f.ivan, el('span', {}, 'Ivan is helping on this one')));
     const ivanBox = ivanNotes;
     const out = el('div');
-    const log = (data.log || []).slice().reverse();
+    // Log: what happened, newest first. Add your own lines ("Emailed BeWhere support", with the day).
+    const QUICK_LOG = ['Emailed BeWhere support', 'BeWhere support replied', 'Emailed the customer', 'Called the customer', 'Shipped the device to BeWhere', 'Waiting on BeWhere'];
+    const logList = el('ul', { class: 'rma-loglist' });
+    const logDate = el('input', { type: 'date', max: todayKey(), value: todayKey(), 'aria-label': 'Day it happened' });
+    const logText = el('input', { placeholder: 'What happened, e.g. Emailed BeWhere support', autocomplete: 'off', list: `rma-logq-${uid}`,
+      onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); addLogBtn.click(); } } });
+    const addLogBtn = el('button', { class: 'btn small primary', type: 'button', onclick: (e) => busy(e.target, async () => {
+      const m = logText.value.trim();
+      if (!m) { logText.focus(); return; }
+      if (!data.id) { toast('Save the RMA first, then add to its log.'); return; }
+      const r = await api('POST', `/api/rmas/${data.id}/log`, { m, on: logDate.value });
+      data.log = r.log; logText.value = ''; logDate.value = todayKey(); drawLog();
+      toast('Added to the log');
+    }) }, 'Add to log');
+    function drawLog() {
+      const all = (data.log || []).slice().sort((a, b) => b.t - a.t);
+      logList.replaceChildren(...(all.length ? all.slice(0, logAll ? all.length : 6).map((l) => el('li', { class: l.manual ? 'manual' : '' },
+        el('span', { class: 'muted small' }, l.logged ? fmtDay(dayKey(l.t)) : fmtDate(l.t)), ' ', l.m, l.by ? el('span', { class: 'muted small' }, ` · ${l.by}`) : ''))
+        : [el('li', { class: 'muted small' }, 'Nothing yet.')]),
+      all.length > 6 && !logAll ? el('li', {}, el('button', { class: 'linkish small', type: 'button', onclick: () => { logAll = true; drawLog(); } }, `Show all ${all.length}`)) : '');
+    }
+    let logAll = false;
+    const logBlock = el('section', { class: 'rma-block rma-logblock' },
+      el('h3', {}, 'Log'),
+      isNew ? el('p', { class: 'muted small' }, 'After you save, add what happened here (e.g. “Emailed BeWhere support”).')
+        : [el('div', { class: 'rma-quicklog' }, ...QUICK_LOG.map((q) => el('button', { class: 'btn small ghost', type: 'button', onclick: () => { logText.value = q; logText.focus(); } }, q))),
+          el('div', { class: 'rma-logadd' }, logDate, logText, addLogBtn),
+          el('datalist', { id: `rma-logq-${uid}` }, QUICK_LOG.map((q) => el('option', { value: q })))],
+      logList);
+    drawLog();
     const current = () => ({ ...data, ...readForm(stage) });
 
     // Less used details: folded away under More.
@@ -751,8 +851,7 @@ export function initRma(h, hooks) {
         mainBtn,
         el('button', { class: 'btn', onclick: (e) => busy(e.target, () => save(false)) }, 'Save'),
         moreActions),
-      log.length ? el('details', { class: 'rma-log' }, el('summary', {}, `History (${log.length})`),
-        el('ul', {}, log.map((l) => el('li', {}, `${fmtDate(l.t)} — ${l.m}${l.by ? ` (${l.by})` : ''}`)))) : null,
+      logBlock,
     ].filter(Boolean));
 
     editor.replaceChildren(...[
@@ -798,6 +897,7 @@ export function initRma(h, hooks) {
       if (advance && f.awaiting.checked) { body.awaiting = false; }
       try {
         const saved = isNew ? await api('POST', '/api/rmas', body) : await api('PUT', `/api/rmas/${data.id}`, body);
+        if (pending.length) await uploadPending(saved.id);
         toast(`${saved.rma_number} saved · ${NAMES[saved.stage]}`);
         if (keepOpen) { load(); return saved; }
         close(); load();
