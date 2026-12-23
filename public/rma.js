@@ -64,8 +64,43 @@ const dayKeyOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
  * Returns { serials, tracking, arrived (YYYY-MM-DD or ''), arrivedText, request }.
  * Only what is written is used: nothing is guessed.
  */
+/** Email text as pasted from Gmail/Outlook: links "[text](url)" become their text, bare URLs go. */
+export function cleanEmailText(text) {
+  return String(text || '').replace(/\r/g, '')
+    .replace(/\[([^\]]*)\]\((?:https?:|mailto:)[^)]*\)/g, '$1')
+    .replace(/<?https?:\/\/[^\s>)\]]+>?/g, '')
+    .replace(/\u00a0/g, ' ');
+}
+const HEADER = /^\s*(from|sent|date|to|cc|bcc|subject|reply-to)\s*:/i;
+/**
+ * A forwarded thread split into its messages at each "From:" line:
+ * [{ start, end (line numbers), fromName, fromEmail, sent (Date or null) }]. The part
+ * before the first "From:" is message 0 (the newest, as pasted from Gmail).
+ */
+export function emailMessages(lines) {
+  const out = [{ start: 0, fromName: '', fromEmail: '', sent: null }];
+  lines.forEach((l, i) => {
+    const m = /^\s*from:\s*(.*)$/i.exec(l);
+    if (!m) return;
+    const v = m[1].trim();
+    const em = /([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/.exec(v);
+    out.push({ start: i, fromName: v.replace(/[<[(].*$/, '').replace(/["']/g, '').trim(), fromEmail: em ? em[1].toLowerCase() : '', sent: null });
+  });
+  out.forEach((m, k) => {
+    m.end = k + 1 < out.length ? out[k + 1].start : lines.length;
+    for (let i = m.start; i < Math.min(m.end, m.start + 8); i++) {
+      const d = /^\s*(?:sent|date)\s*:\s*(.+)$/i.exec(lines[i]);
+      if (d) { const ms = Date.parse(d[1].replace(/^\w+day,\s*/i, '').replace(/\s+at\s+/i, ' ')); if (!Number.isNaN(ms)) m.sent = new Date(ms); break; }
+    }
+  });
+  return out;
+}
+
 export function parseRmaEmail(text, now = new Date()) {
-  const t = String(text || '').replace(/\r/g, '');
+  const t = cleanEmailText(text);
+  const lineAt = (idx) => t.slice(0, idx).split('\n').length - 1;
+  const msgs = emailMessages(t.split('\n'));
+  const msgOf = (idx) => { const ln = lineAt(idx); return msgs.find((m) => ln >= m.start && ln < m.end) || msgs[0]; };
   const tracking = [];
   for (const m of t.matchAll(/tracking\s*(?:number|no\.?|#)?s?\s*(?:is|:|#)?\s*([A-Z0-9]{8,35})\b/gi)) tracking.push(m[1].toUpperCase());
   for (const m of t.matchAll(/\b1Z[0-9A-Z]{16}\b/gi)) tracking.push(m[0].toUpperCase());
@@ -77,6 +112,7 @@ export function parseRmaEmail(text, now = new Date()) {
   for (const m of t.matchAll(/\b[A-Z0-9]{10,30}\b/gi)) {
     const tok = m[0].toUpperCase();
     if (trk.has(tok) || serials.includes(tok)) continue;
+    if (t[m.index - 1] === '@' || t[m.index + m[0].length] === '@' || /^\.[a-z]/i.test(t.slice(m.index + m[0].length, m.index + m[0].length + 2))) continue; // part of an email address
     const digits = (tok.match(/\d/g) || []).length;
     if (digits < 8) continue;
     const before = t.slice(Math.max(0, m.index - 30), m.index).toLowerCase();
@@ -93,7 +129,9 @@ export function parseRmaEmail(text, now = new Date()) {
   if (a) {
     arrivedText = a[1];
     const w = a[1].toLowerCase();
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    // "arrived on Friday" means the Friday before the message was sent (a forwarded email can be days old).
+    const ref = msgOf(a.index).sent || now;
+    const d = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate());
     if (w === 'yesterday') d.setDate(d.getDate() - 1);
     else if (WEEKDAYS.includes(w)) d.setDate(d.getDate() - ((d.getDay() - WEEKDAYS.indexOf(w) + 7) % 7));
     else if (w !== 'today') {
@@ -103,7 +141,7 @@ export function parseRmaEmail(text, now = new Date()) {
       else if (sl) d.setFullYear(sl[3] ? Number(sl[3].length === 2 ? `20${sl[3]}` : sl[3]) : d.getFullYear(), Number(sl[1]) - 1, Number(sl[2]));
       else d.setTime(NaN);
       // A date later than today without a year means last year.
-      if (!Number.isNaN(d.getTime()) && d > now && !(sl && sl[3])) d.setFullYear(d.getFullYear() - 1);
+      if (!Number.isNaN(d.getTime()) && d > ref && !(sl && sl[3])) d.setFullYear(d.getFullYear() - 1);
     }
     arrived = Number.isNaN(d.getTime()) ? '' : dayKeyOf(d);
   }
@@ -111,47 +149,77 @@ export function parseRmaEmail(text, now = new Date()) {
   let caseNumber = '';
   const c = /\b(?:RMA|case|ticket)\s*(?:#|no\.?|number|num\.?)?\s*[:#-]?\s*([A-Z0-9][A-Z0-9-]{2,30})\b/i.exec(t);
   if (c && /\d/.test(c[1]) && !serials.includes(c[1].toUpperCase())) caseNumber = c[1].toUpperCase();
-  return { serials, tracking: [...trk], arrived, arrivedText, caseNumber, request: t.trim().replace(/\n{3,}/g, '\n\n') };
+  // What BeWhere asked: the message that says the device arrived (else the whole text), without its headers.
+  let request = t;
+  if (a && msgs.length > 1) {
+    const m = msgOf(a.index);
+    request = t.split('\n').slice(m.start, m.end).filter((l) => !HEADER.test(l) && !/^\s*(warning|external email):/i.test(l)).join('\n');
+  }
+  return { serials, tracking: [...trk], arrived, arrivedText, caseNumber, request: request.trim().replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n') };
 }
 
 const PROVINCES = ['AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'QC', 'SK', 'YT'];
 const OUR_DOMAINS = /@(bewhere\.com|mooreinstalls\.com)\b/i;
 /**
  * Customer details written in an email: labeled lines ("Customer:", "Contact:",
- * "Phone:", "Email:", "Address:") and an address block ending in "City, ST ZIP".
+ * "Phone:", "Email:", "Address:") and a signature or address block ending in
+ * "City, ST ZIP". In a forwarded thread, the message with that address block gives
+ * the contact (its sender), the company (the line above the street) and phones.
  * BeWhere's and our own email addresses are skipped. Nothing is guessed.
  */
 export function parseEmailCustomer(text) {
-  const lines = String(text || '').replace(/\r/g, '').split('\n').map((l) => l.replace(/^[>\s*•-]+/, '').trim());
+  const lines = cleanEmailText(text).split('\n').map((l) => l.replace(/^[>\s*•]+/, '').trim());
+  const msgs = emailMessages(lines);
+  const body = (i) => !HEADER.test(lines[i]);
+  const ours = (e) => OUR_DOMAINS.test(e);
   const c = {};
-  const val = (re) => { for (const l of lines) { const m = re.exec(l); if (m && m[m.length - 1].trim()) return m[m.length - 1].trim().replace(/[.;,]$/, ''); } return ''; };
+  const val = (re, from = 0, to = lines.length) => {
+    for (let i = from; i < to; i++) { if (!body(i)) continue; const m = re.exec(lines[i]); if (m && m[m.length - 1].trim()) return m[m.length - 1].trim().replace(/[.;,]$/, ''); }
+    return '';
+  };
+  const PHONE = /^(?:phone|tel(?:ephone)?|cell|mobile|office|direct|main|[OMCDT])\s*\.?\s*(?:#|no\.?|number)?\s*[:–-]?\s*(\+?[\d(][\d\s().+-]{6,}\d)\b/i;
+  const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
   c.company = val(/^(?:end\s+)?(?:customer|client|company|account|business)(?:\s+name)?\s*[:–-]\s*(.+)$/i);
   c.name = val(/^(?:contact(?:\s+name)?|customer\s+contact|name|attn\.?|attention)\s*[:–-]\s*(.+)$/i);
-  const phone = val(/^(?:phone|tel(?:ephone)?|cell|mobile)\s*(?:#|no\.?|number)?\s*[:–-]?\s*(\+?[\d(][\d\s().+-]{6,}\d)/i);
-  if (phone) c.phone = phone;
-  // Email: a labeled one, else any address that is not BeWhere's or ours (and not in From/To/Cc lines).
-  let email = val(/^e-?mail(?:\s+address)?\s*[:–-]\s*<?([^\s<>]+@[^\s<>]+?)>?$/i);
-  if (!email) {
-    for (const l of lines) {
-      if (/^(from|to|cc|bcc|sent|reply-to)\s*:/i.test(l)) continue;
-      const m = /[\w.+-]+@[\w-]+(\.[\w-]+)+/.exec(l);
-      if (m && !OUR_DOMAINS.test(m[0])) { email = m[0]; break; }
-    }
-  }
-  if (email && !OUR_DOMAINS.test(email)) c.email = email.toLowerCase();
-  // Address: "City, ST 12345" (US) or "City, ON A1A 1A1" (Canada), the street on the line before or the same line.
+  // Phone: from the address block's message when there is one (a reseller's signature elsewhere in the thread is not the customer).
+  const anyPhone = val(/^(?:phone|tel(?:ephone)?)\s*(?:#|no\.?|number)?\s*[:–-]\s*(\+?[\d(][\d\s().+-]{6,}\d)/i);
+  const labeled = val(/^e-?mail(?:\s+address)?\s*[:–-]\s*<?([^\s<>]+@[^\s<>]+?)>?$/i);
+  if (labeled && !ours(labeled)) c.email = labeled.toLowerCase();
+
+  // Address: "City, ST 12345" / "Chino CA 91710" (US) or "City, ON A1A 1A1" (Canada); the street on that line or the one before.
   const cityRe = /^(?:(.*\d.*?),\s*)?([A-Za-z][A-Za-z .'-]+?),?\s+([A-Z]{2})\.?,?\s+(\d{5}(?:-\d{4})?|[A-Z]\d[A-Z]\s?\d[A-Z]\d)(?:,?\s*(USA?|United States|Canada))?$/i;
+  const strip = (l) => (l || '').replace(/^(?:ship\s+to|address|shipping\s+address|return\s+address|mailing\s+address)\s*[:–-]\s*/i, '');
   for (let i = 0; i < lines.length; i++) {
-    const l = lines[i].replace(/^(?:ship\s+to|address|shipping\s+address|return\s+address)\s*[:–-]\s*/i, '');
-    const m = cityRe.exec(l);
+    if (!body(i)) continue;
+    const m = cityRe.exec(strip(lines[i]));
     if (!m) continue;
-    const prev = (lines[i - 1] || '').replace(/^(?:ship\s+to|address|shipping\s+address)\s*[:–-]\s*/i, '');
+    let s = i - 1; while (s >= 0 && !lines[s]) s--;
+    const prev = strip(lines[s]);
     const street = m[1] || (/^\d+\s+\S/.test(prev) || /^(p\.?o\.?\s+box|suite|unit|ste)\b/i.test(prev) ? prev : '');
     if (!street) continue;
     const st = m[3].toUpperCase();
     Object.assign(c, { street1: street.replace(/,$/, ''), city: m[2].trim(), state: st, zip: m[4].toUpperCase(),
       country: /canada/i.test(m[5] || '') || PROVINCES.includes(st) || /[A-Z]/i.test(m[4]) ? 'CA' : 'US' });
+    const msg = msgs.find((x) => i >= x.start && i < x.end) || msgs[0];
+    // Company: a plain line just above the street (as in an email signature).
+    let k = (m[1] ? i : s) - 1; while (k > msg.start && !lines[k]) k--;
+    const above = lines[k] || '';
+    if (!c.company && k > msg.start && body(k) && /^[A-Za-z0-9&.,' -]{2,60}$/.test(above) && !/\d{3}/.test(above)
+      && !/^(hi|hello|dear|thanks|regards|best|sincerely|warning|from|sent)\b/i.test(above) && !/[:]$/.test(above)) c.company = above.replace(/[,.]$/, '');
+    // Contact: the sender of that message (when it is not BeWhere or us).
+    if (msg.fromEmail && !ours(msg.fromEmail)) {
+      if (!c.email) c.email = msg.fromEmail;
+      if (!c.name && msg.fromName && !EMAIL.test(msg.fromName)) c.name = msg.fromName;
+    }
+    if (!c.phone) c.phone = val(PHONE, i + 1, msg.end) || val(PHONE, msg.start, i);
+    if (!c.email) { const e = val(new RegExp(`(${EMAIL.source})`), msg.start, msg.end); if (e && !ours(e)) c.email = e.toLowerCase(); }
     break;
+  }
+  if (!c.phone && anyPhone) c.phone = anyPhone;
+  // A plain email (not a thread): an address that is not BeWhere's or ours.
+  if (!c.email && msgs.length === 1) {
+    const e = val(new RegExp(`(${EMAIL.source})`));
+    if (e && !ours(e)) c.email = e.toLowerCase();
   }
   return Object.fromEntries(Object.entries(c).filter(([, v]) => v));
 }
@@ -510,7 +578,9 @@ export function initRma(h, hooks) {
           if (s) {
             const sameCo = !cust.company.value.trim() || (s.recipient.company || '').toLowerCase() === cust.company.value.trim().toLowerCase();
             if (sameCo) put({ ...s.recipient }, `from the label ${sn} shipped on (${fmtDay(dayKeyOf(new Date(s.created_at)))}${s.order_number ? `, order ${s.order_number}` : ''}, to ${who(s.recipient)})`);
-            if (s.order_number && !f.order_number.value.trim()) f.order_number.value = s.order_number;
+            if (sameCo && s.order_number && !f.order_number.value.trim()) f.order_number.value = s.order_number;
+            // Shipped to someone else (e.g. the reseller): say so, change nothing.
+            if (!sameCo) said.push(`note: ${sn} went out on ${fmtDay(dayKeyOf(new Date(s.created_at)))} to ${who(s.recipient)}${s.order_number ? ` (order ${s.order_number})` : ''}`);
             break;
           }
           const lists = (await api('GET', `/api/device-lists?q=${encodeURIComponent(sn)}`)) || [];

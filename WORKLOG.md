@@ -83,3 +83,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-22 | — | Poly bag 13×11×2 package option (+ Poly bag, and a Poly bag button on each package) on New shipment and Packing |
 | 2026-12-22 | — | Calculator suggests the poly bag first when devices fit (not in Regular boxes / Factory cartons modes) |
 | 2026-12-23 | — | RMA: Fill in from email fills the customer (email lines/address, the label or device list the serial shipped on, saved customer) |
+| 2026-12-23 | — | RMA email reader handles forwarded threads: case # from subject, arrival dated from the message that said it, end customer from the signature block + its sender, links/URLs ignored, What BeWhere asked = just that message |

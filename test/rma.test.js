@@ -82,3 +82,61 @@ test('Canadian address on one line; BeWhere and our own emails skipped; nothing 
   assert.deepEqual(c, { company: 'Northern Haul Ltd', street1: '55 King St W', city: 'Toronto', state: 'ON', zip: 'M5K 1A1', country: 'CA' });
   assert.deepEqual(parseEmailCustomer('This device BSPAC41253129333167 arrived on Friday. Tracking number: 879801292560\nsupport@bewhere.com'), {});
 });
+
+// Same shape as a real forwarded BeWhere thread (names, numbers and addresses made up).
+const THREAD = `support
+Tue, Dec 22, 4:31 PM (8 hours ago)
+to me, Dana, support
+
+Hello Cliff
+Following up on email below.
+Dana Reyes
+Customer Support
+[www.bewhere.com](https://www.bewhere.com)
+
+From: support <support@bewhere.com>
+Sent: December 14, 2026 10:23 AM
+To: cliff moore <cliff@mooreinstalls.com>; SalesForce <support@7mkgqpt6usu9h7pb9oz1bc1luk.na81.case.salesforce.com>
+Subject: FW: inactive unit 1234 - Reseller Granite Crate - CASE 20417
+
+Hello Cliff
+
+This device BSPAC41253129333167 arrived on Friday. Tracking number: 879801292560
+
+When you are done with the investigation on the device, please let us know if it is repairable.
+
+From: Sam Ortiz <sortiz@granitecrate.example>
+Sent: November 5, 2026 11:23 AM
+To: Lee Park <lpark@reseller.example>; support <support@bewhere.com>; Cases <email@00d80000000pxd2eao.sfcustomeremail.com>
+Subject: Re: inactive unit 1234
+
+WARNING: This email originated from outside your organization.
+Granite Crate
+[4100 Quarry Rd](https://www.google.com/maps/search/4100+Quarry+Rd)
+[Ontario CA 91761](https://www.google.com/maps/search/4100+Quarry+Rd)
+Sam Ortiz
+ |
+Operations Supervisor
+O. 909-555-0142
+M. 909-555-0199
+
+From: Lee Park <lpark@reseller.example>
+Sent: Thursday, November 5, 2026 8:09 AM
+Subject: Re: inactive unit 1234
+
+Can you please provide the shipping address?
+Lee Park
+Customer Success Manager - Reseller Inc.
+Phone: 720-555-0100
+`;
+
+test('a forwarded thread: case #, arrival relative to the email that said it, the end customer', () => {
+  const r = parseRmaEmail(THREAD, new Date(2026, 11, 23, 9));
+  assert.deepEqual(r.serials, ['BSPAC41253129333167']); // nothing from email addresses or links
+  assert.equal(r.caseNumber, '20417');
+  assert.equal(r.arrived, '2026-12-11'); // the Friday before Dec 14, not before today
+  assert.match(r.request, /^Hello Cliff\n\nThis device/);
+  assert.doesNotMatch(r.request, /From:|Sent:/);
+  assert.deepEqual(parseEmailCustomer(THREAD), { company: 'Granite Crate', name: 'Sam Ortiz', street1: '4100 Quarry Rd', city: 'Ontario', state: 'CA',
+    zip: '91761', country: 'US', email: 'sortiz@granitecrate.example', phone: '909-555-0142' });
+});
