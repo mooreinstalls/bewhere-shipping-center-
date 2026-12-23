@@ -345,6 +345,7 @@ export function initRma(h, hooks) {
         : next ? el('button', { class: 'btn small primary', onclick: (e) => busy(e.target, () => move(r, next)) }, NEXT_BUTTON[r.stage]) : null;
     const more = moreMenu([
       r.items.length ? el('button', { type: 'button', onclick: (e) => copyReport(r, e.target) }, 'Copy report for BeWhere') : null,
+      r.items.length ? el('a', { href: `/api/rmas/${r.id}/devices.xlsx`, download: '' }, `Devices in Excel (${r.rma_number} - Devices.xlsx)`) : null,
       el('a', { href: `/api/rmas/${r.id}/issue-label?view=1`, target: '_blank', rel: 'noopener' }, 'Print issue label'),
       r.stage !== 'closed' ? el('button', { type: 'button', onclick: () => returnLabel(r) }, 'Return label') : null,
       r.stage !== 'closed' && !r.awaiting ? el('button', { type: 'button', onclick: (e) => busy(e.target, () => tag(r, { ivan: !r.ivan }, r.ivan ? 'Ivan no longer needed' : 'Ivan brought in')) }, r.ivan ? 'Ivan is done' : 'Get Ivan involved') : null,
@@ -813,6 +814,12 @@ export function initRma(h, hooks) {
     };
     const moreActions = moreMenu([
       el('button', { type: 'button', onclick: (e) => copyReport(current(), e.target) }, 'Copy report for BeWhere'),
+      // Saves first, so the file has what is on screen.
+      el('button', { type: 'button', onclick: (e) => busy(e.target, async () => {
+        const saved = await save(false, { keepOpen: true });
+        const a = el('a', { href: `/api/rmas/${saved.id}/devices.xlsx`, download: '' }); document.body.append(a); a.click(); a.remove();
+        if (isNew) openEditor(saved);
+      }) }, 'Save & export devices to Excel'),
       el('button', { type: 'button', onclick: (e) => printLabel(e.target, false) }, 'Save & print issue label'),
       el('button', { type: 'button', onclick: (e) => printLabel(e.target, true) }, 'Print one label per device'),
       !isNew ? el('button', { type: 'button', onclick: () => returnLabel(current()) }, 'Return label') : null,

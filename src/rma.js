@@ -8,6 +8,7 @@ import multer from 'multer';
 import { db, rowToShipment } from './db.js';
 import { requireAdmin } from './auth.js';
 import { rmaIssueLabel, rmaBatchLabel } from './rmalabel.js';
+import { makeXlsx } from './xlsxwrite.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS rmas (
@@ -347,6 +348,34 @@ rmaRouter.post('/rmas/:id/tag', wrap((req, res) => {
   // Arrived: back on Received with today's date.
   const stage = patch.awaiting === false ? 'received' : r.stage;
   res.json(withLinks(save(r.id, cleanRma({ ...r, ...patch, stage }), req.user)));
+}));
+
+// ---------- Excel list of an RMA's devices: "CASE# - Devices.xlsx" ----------
+// ID and SIM come from the device list the serial shipped with (a label's or a no-label list), when known.
+function knownDevice(serial) {
+  const like = `%${serial}%`;
+  const lists = [
+    ...db.prepare('SELECT device_list AS l FROM shipments WHERE device_list LIKE ? ORDER BY created_at DESC LIMIT 5').all(like).map((x) => x.l && JSON.parse(x.l)),
+    ...db.prepare('SELECT columns, rows FROM device_lists WHERE rows LIKE ? ORDER BY updated_at DESC LIMIT 5').all(like).map((x) => ({ columns: JSON.parse(x.columns || '[]'), rows: JSON.parse(x.rows || '[]') })),
+  ].filter(Boolean);
+  for (const l of lists) {
+    const c = (n) => (l.columns || []).indexOf(n);
+    const row = (l.rows || []).find((r) => String(r[c('Serial Number')] ?? '').toUpperCase() === serial.toUpperCase());
+    if (row) return { id: row[c('ID')] ?? '', sim: row[c('SIM')] ?? '' };
+  }
+  return { id: '', sim: '' };
+}
+rmaRouter.get('/rmas/:id/devices.xlsx', wrap((req, res) => {
+  const r = getRma(Number(req.params.id));
+  if (!r) throw bad('RMA not found.', 404);
+  const head = ['ID', 'Serial Number', 'SIM', 'Device', 'Result', 'What we found'];
+  const rows = r.items.map((i) => { const k = i.serial ? knownDevice(i.serial) : { id: '', sim: '' }; return [k.id, i.serial, k.sim, i.device, i.result || 'Not inspected yet', i.finding]; });
+  const buf = makeXlsx([head, ...rows], { sheetName: 'Devices', widths: [20, 24, 24, 22, 32, 40] });
+  const name = `${r.rma_number.replace(/[\\/:*?"<>|]/g, '')} - Devices.xlsx`;
+  res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.set('Content-Disposition', `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`);
+  res.set('Cache-Control', 'no-store');
+  res.send(buf);
 }));
 
 // ---------- log entries typed by hand ("Emailed BeWhere support on Dec 22") ----------
