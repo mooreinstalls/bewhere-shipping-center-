@@ -707,3 +707,29 @@ details.more > summary::-webkit-details-marker { display: none; }
   .ship-progress { top: 0; margin-left: -4px; margin-right: -4px; }
   .ship-progress button { padding: 6px 8px; font-size: 12px; }
 }
+/* ---- RMAs: simpler layout ---- */
+.rma-filters { justify-content: flex-start; }
+.rma-tagfilters { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.rma-tagfilters .filter.chip { border: 1px dashed var(--line); background: #fff; border-radius: 99px; padding: 5px 12px; font-size: 13px; font-weight: 600; color: var(--ink-2, #555); cursor: pointer; display: inline-flex; gap: 6px; align-items: center; min-height: 0; }
+.rma-tagfilters .filter.chip.active { border-style: solid; border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.rma-tagfilters .count, .rma-filters .count { font-style: normal; font-size: 11px; font-weight: 700; background: rgba(0,0,0,.06); border-radius: 99px; padding: 1px 7px; }
+.rma-filters .count.ivan { background: #fff3d6; color: #7a5300; }
+.rma-prio-filter { width: auto; margin: 0 0 0 auto; padding: 6px 10px; font-size: 13px; }
+.rma-foot { margin: 12px 4px 0; }
+.rma-row .rma-title { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.status.rma-st.received { background: #e8f0fe; color: #1a4fa8; }
+.status.rma-st.inspected { background: #f1e9fe; color: #6d28d9; }
+.status.rma-st.reported { background: #e6f6fd; color: #0784b5; }
+.status.rma-st.closed { background: #eef1f5; color: var(--ink-2, #555); }
+.status.rma-st.wait { background: #fff3d6; color: #7a5300; }
+.rma-email { display: grid; gap: 10px; margin-bottom: 8px; }
+.rma-email textarea { min-height: 110px; }
+.rma-block { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
+.rma-block h3 { margin: 0 0 10px; }
+.rma-askbox textarea { min-height: 0; }
+.rma-more { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+.rma-more > summary { cursor: pointer; font-weight: 600; }
+.rma-more .grid { margin-top: 10px; }
+.rma-actions { margin-top: 16px; }
+@media (max-width: 640px) { .rma-prio-filter { margin-left: 0; } }
+.rma-email-in { display: grid; gap: 10px; }

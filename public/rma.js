@@ -21,7 +21,8 @@ import { deviceFromSerial, getPrefixes } from './prefixes.js';
 const STAGES = ['received', 'inspected', 'reported', 'closed'];
 const NAMES = { received: 'Received', inspected: 'Inspected', reported: 'Sent to BeWhere', closed: 'Closed' };
 const NEXT = { received: 'inspected', inspected: 'reported', reported: 'closed' };
-const NEXT_BUTTON = { received: 'Mark inspected', inspected: 'Mark sent to BeWhere', reported: 'Close RMA' };
+const NEXT_BUTTON = { received: 'Mark inspected', inspected: 'Send report to BeWhere', reported: 'Close RMA' };
+const SHORT = { received: 'Received', inspected: 'Inspected', reported: 'Sent', closed: 'Closed' };
 const TAGS = { awaiting: 'Not arrived yet', ivan: 'Ivan helping' };
 const RESULTS = ['Repairable - can go back to client', 'Damaged - not repairable', 'No fault found', 'Faulty', 'Physical damage', 'Battery issue', 'Needs more help'];
 const REASONS = ['Not powering on', 'Not reporting / no GPS', 'Battery drains fast', 'Physical damage', 'Wrong item shipped', 'No longer needed'];
@@ -252,7 +253,7 @@ export function initRma(h, hooks) {
   const picked = new Map(); // id → RMA, kept across searches and filters
 
   const search = el('input', { type: 'search', placeholder: 'Search or scan: RMA #, serial, customer, tracking…', autocomplete: 'off' });
-  const strip = el('div', { class: 'rma-strip', role: 'group', 'aria-label': 'Step' });
+  const strip = el('div', { class: 'hist-filters rma-filters' });
   const editor = el('div', { class: 'card hidden rma-editor' });
   const list = el('div');
   const bulk = el('div', { class: 'bulkbar rma-bulk hidden' });
@@ -262,16 +263,15 @@ export function initRma(h, hooks) {
   searchBox.insertAdjacentHTML('afterbegin', '<svg class="ico"><use href="#i-search"/></svg>');
 
   root.replaceChildren(
-    strip,
     editor,
     el('div', { class: 'card' },
-      el('div', { class: 'toolbar' }, searchBox,
-        prio,
-        el('button', { class: 'btn primary', onclick: () => openEditor(null) }, '+ New RMA'),
-        el('a', { class: 'btn ghost', href: '/api/rmas.csv' }, 'Export CSV')),
-      el('p', { class: 'muted small' }, `Scan a serial into the search box to find its RMA. Tick several RMAs to ship them in one box. Open RMAs older than ${LATE_DAYS} days are marked late.`),
+      el('div', { class: 'hist-head' }, searchBox,
+        el('button', { class: 'btn primary small', onclick: () => openEditor(null) }, '+ New RMA')),
+      strip,
       bulk,
-      list));
+      list,
+      el('p', { class: 'muted small rma-foot' }, `Scan a serial into the search to find its RMA. Tick RMAs to ship them in one box. Open longer than ${LATE_DAYS} days = late. `,
+        el('a', { class: 'linkish', href: '/api/rmas.csv' }, 'Export CSV'))));
 
   search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 250); });
   search.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); load(); } });
@@ -280,15 +280,17 @@ export function initRma(h, hooks) {
     const open = STAGES.filter((s) => s !== 'closed').reduce((n, s) => n + (counts[s] || 0), 0);
     const total = STAGES.reduce((n, s) => n + (counts[s] || 0), 0);
     hooks.onCount?.(open);
-    const btn = (key, label, n) => el('button', {
-      class: `rma-chip${filter === key ? ' active' : ''}${key in TAGS ? ' tag' : ''}${key === 'ivan' && n ? ' ivan' : ''}`, 'aria-pressed': filter === key ? 'true' : 'false',
-      onclick: () => { filter = key; load(); },
-    }, el('b', {}, n), el('span', {}, label));
+    const btn = (key, label, n, cls = '') => el('button', {
+      class: `filter ${cls}${filter === key ? ' active' : ''}`.trim(), type: 'button', 'aria-pressed': filter === key ? 'true' : 'false',
+      onclick: () => { filter = filter === key && key in TAGS ? 'open' : key; load(); },
+    }, label, n != null ? el('em', { class: `count${key === 'ivan' && n ? ' ivan' : ''}` }, String(n)) : '');
     strip.replaceChildren(
-      btn('open', 'All open', open),
-      ...STAGES.map((s) => btn(s, NAMES[s], counts[s] || 0)),
-      btn('all', 'Everything', total),
-      ...Object.entries(TAGS).map(([k, t]) => btn(k, t, counts[k] || 0)));
+      el('div', { class: 'seg-filters', role: 'group', 'aria-label': 'Step' },
+        btn('open', 'Open', open),
+        ...STAGES.map((s) => btn(s, SHORT[s], s === 'closed' ? null : counts[s] || 0)),
+        btn('all', 'All', null)),
+      el('div', { class: 'rma-tagfilters' }, ...Object.entries(TAGS).map(([k, t]) => (counts[k] || filter === k ? btn(k, t, counts[k] || 0, 'chip') : ''))),
+      prio);
   }
 
   async function load() {
@@ -331,33 +333,50 @@ export function initRma(h, hooks) {
     const late = r.stage !== 'closed' && d > LATE_DAYS;
     const serials = r.items.map((i) => i.serial).filter(Boolean);
     const types = [...new Set(r.items.map((i) => i.device).filter(Boolean))];
-    const facts = [r.items.length ? `${plural(r.items.length, 'device')}${types.length ? ` (${types.join(', ')})` : ''}` : null,
-      r.items.length ? resultSummary(r.items) : null, r.reason && `reported: ${r.reason}`, r.order_number && `order ${r.order_number}`].filter(Boolean).join(' · ');
+    const inspected = r.items.filter((i) => i.result).length;
+    const facts = [r.items.length ? `${plural(r.items.length, 'device')}${types.length ? ` (${types.join(', ')})` : ''}` : 'No devices yet',
+      r.items.length && inspected ? resultSummary(r.items) : null, r.order_number && `order ${r.order_number}`].filter(Boolean).join(' · ');
     const pick = el('input', { type: 'checkbox', 'aria-label': `Select ${r.rma_number}`, checked: picked.has(r.id),
       onchange: (e) => { if (e.target.checked) picked.set(r.id, r); else picked.delete(r.id); renderBulk(); } });
-    return el('div', { class: `list-item${r.priority === 'urgent' ? ' rma-urgent' : ''}` },
+    const stepWord = r.awaiting ? TAGS.awaiting : NAMES[r.stage];
+    // One clear next step; the rest is under More.
+    const main = r.awaiting ? el('button', { class: 'btn small primary', onclick: (e) => busy(e.target, () => tag(r, { awaiting: false }, 'Arrived')) }, 'Mark arrived')
+      : r.stage === 'inspected' ? el('button', { class: 'btn small primary', onclick: (e) => busy(e.target, () => sendReport(r, e.target)) }, NEXT_BUTTON.inspected)
+        : next ? el('button', { class: 'btn small primary', onclick: (e) => busy(e.target, () => move(r, next)) }, NEXT_BUTTON[r.stage]) : null;
+    const more = moreMenu([
+      r.items.length ? el('button', { type: 'button', onclick: (e) => copyReport(r, e.target) }, 'Copy report for BeWhere') : null,
+      el('a', { href: `/api/rmas/${r.id}/issue-label?view=1`, target: '_blank', rel: 'noopener' }, 'Print issue label'),
+      r.stage !== 'closed' ? el('button', { type: 'button', onclick: () => returnLabel(r) }, 'Return label') : null,
+      r.stage !== 'closed' && !r.awaiting ? el('button', { type: 'button', onclick: (e) => busy(e.target, () => tag(r, { ivan: !r.ivan }, r.ivan ? 'Ivan no longer needed' : 'Ivan brought in')) }, r.ivan ? 'Ivan is done' : 'Get Ivan involved') : null,
+    ]);
+    return el('div', { class: `list-item hrow rma-row${r.priority === 'urgent' ? ' rma-urgent' : ''}` },
       el('div', { class: 'top' },
-        el('label', { class: 'pick rma-title' }, pick, el('strong', {}, r.rma_number), el('span', {}, who(r.customer)),
+        el('label', { class: 'pick rma-title' }, pick,
+          el('span', { class: `status rma-st ${r.awaiting ? 'wait' : r.stage}` }, stepWord),
+          el('strong', {}, r.rma_number), el('span', {}, who(r.customer)),
           r.priority === 'urgent' ? el('span', { class: 'rma-tag urgent' }, 'Urgent') : r.priority === 'later' ? el('span', { class: 'rma-tag later' }, 'Can wait') : null,
           r.batch ? el('span', { class: 'rma-tag batch' }, r.batch) : null,
-          r.awaiting ? el('span', { class: 'rma-tag wait' }, TAGS.awaiting) : null,
-          r.ivan ? el('span', { class: 'rma-tag ivan' }, TAGS.ivan) : null,
-          r.customer?.company && r.customer?.name ? el('span', { class: 'muted small' }, r.customer.name) : null),
+          r.ivan ? el('span', { class: 'rma-tag ivan' }, TAGS.ivan) : null),
         el('span', { class: `small ${late ? 'rma-late' : 'muted'}` },
-          `Opened ${fmtDay(r.opened_on)}`, r.stage === 'closed' ? ` · closed ${fmtDay(r.closed_on)}` : ` · ${plural(d, 'day')} open${late ? ' (late)' : ''}`)),
-      steps(r),
+          r.stage === 'closed' ? `Closed ${fmtDay(r.closed_on)}` : `${plural(d, 'day')} open${late ? ' · late' : ''}`)),
+      el('div', { class: 'small muted' }, facts, serials.length ? ` · SN ${serials.slice(0, 3).join(', ')}${serials.length > 3 ? ` +${serials.length - 3}` : ''}` : ''),
       r.request ? el('div', { class: 'small rma-ask' }, el('b', {}, 'Asked: '), askLine(r.request)) : null,
-      facts ? el('div', { class: 'small' }, facts) : null,
-      serials.length ? el('div', { class: 'muted small rma-serials' }, `SN: ${serials.slice(0, 8).join(', ')}${serials.length > 8 ? ` +${serials.length - 8} more` : ''}`) : null,
       tracking(r),
-      el('div', { class: 'row wrap' },
-        // One clear next step; everything else is under Open.
-        r.awaiting ? el('button', { class: 'primary', onclick: (e) => busy(e.target, () => tag(r, { awaiting: false }, 'Arrived')) }, 'Mark arrived')
-          : next ? el('button', { class: 'primary', onclick: (e) => busy(e.target, () => move(r, next)) }, NEXT_BUTTON[r.stage]) : null,
-        el('button', { onclick: () => openEditor(r) }, 'Open'),
-        r.stage === 'inspected' && r.items.length ? el('button', { onclick: (e) => copyReport(r, e.target) }, 'Copy report for BeWhere') : null,
-        r.awaiting ? el('button', { onclick: () => returnLabel(r) }, 'Return label') : null,
-        r.stage !== 'closed' && !r.awaiting ? el('button', { class: r.ivan ? 'ghost' : '', onclick: (e) => busy(e.target, () => tag(r, { ivan: !r.ivan }, r.ivan ? 'Ivan no longer needed' : 'Ivan brought in')) }, r.ivan ? 'Ivan done' : 'Get Ivan involved') : null));
+      el('div', { class: 'hrow-actions' }, main, el('button', { class: 'btn small', onclick: () => openEditor(r) }, 'Open'), more));
+  }
+
+  /** “More ▾” menu (same look as History); a click elsewhere closes it (app.js). */
+  function moreMenu(items) {
+    items = items.filter(Boolean);
+    if (!items.length) return null;
+    for (const i of items) i.classList.add('more-item');
+    return el('details', { class: 'more' }, el('summary', { class: 'btn small' }, 'More ▾'), el('div', { class: 'more-menu' }, ...items));
+  }
+
+  /** Inspected → copy the report for BeWhere and mark it sent. */
+  async function sendReport(r, btn) {
+    await copyReport(r, btn);
+    await move(r, 'reported');
   }
 
   // ---------- several RMAs in one box ----------
@@ -466,12 +485,13 @@ export function initRma(h, hooks) {
 
     // Step bar: click a step to set it.
     const stepsBox = el('div');
-    const drawSteps = () => stepsBox.replaceChildren(steps({ ...data, stage, awaiting: f.awaiting?.checked, stage_at: { ...data.stage_at, [stage]: data.stage_at?.[stage] || Date.now(), ...(f.received_on?.value && !f.awaiting?.checked ? { received: new Date(`${f.received_on.value}T12:00`).getTime() } : {}) } },
+    let drawMain = null; // set below, with the buttons
+    const drawSteps = () => { drawMain?.(); stepsBox.replaceChildren(steps({ ...data, stage, awaiting: f.awaiting?.checked, stage_at: { ...data.stage_at, [stage]: data.stage_at?.[stage] || Date.now(), ...(f.received_on?.value && !f.awaiting?.checked ? { received: new Date(`${f.received_on.value}T12:00`).getTime() } : {}) } },
       (s) => {
         // The Received step holds the arrival date: tapping it opens the date, it does not move the RMA back.
         if (s === 'received') { pickReceived(); return; }
         stage = s; if (f.awaiting) { f.awaiting.checked = false; f.received_on.disabled = false; } drawSteps();
-      }));
+      })); };
     function pickReceived() {
       if (f.awaiting.checked) { f.awaiting.checked = false; f.received_on.disabled = false; if (!f.received_on.value) f.received_on.value = todayKey(); drawSteps(); }
       f.received_on.focus();
@@ -543,12 +563,20 @@ export function initRma(h, hooks) {
     const emailText = el('textarea', { rows: 5, placeholder: 'Paste the email from BeWhere, e.g. “This device BSPAC4125… arrived on Friday. Tracking number: …”' });
     const emailMsg = el('div');
     f.request = el('textarea', { rows: 3 }, data.request || '');
-    const emailBox = el('div', { class: 'rma-email' },
-      isNew ? el('details', { open: true }, el('summary', {}, 'Start from BeWhere\u2019s email'),
-        emailText,
-        el('div', { class: 'row wrap' }, el('button', { class: 'btn primary', type: 'button', onclick: (e) => busy(e.target, fillFromEmail) }, 'Fill in from email')),
-        emailMsg) : null,
-      el('label', {}, 'What BeWhere asked / what to look for', f.request));
+    // New RMA: just the email first; the form shows after Fill in (or "type it in").
+    const formBody = el('div', { class: isNew && !prefill ? 'hidden' : '' });
+    const showForm = () => { formBody.classList.remove('hidden'); byHand.classList.add('hidden'); };
+    const byHand = el('button', { class: 'linkish', type: 'button', onclick: () => { showForm(); f.rma_number.focus(); } }, 'or fill it in by hand');
+    // After Fill in, the pasted email folds away (tap to see it or fill in again).
+    const emailInput = el('div', { class: 'rma-email-in' },
+      el('label', {}, 'Paste BeWhere\u2019s email', emailText),
+      el('div', { class: 'row wrap' }, el('button', { class: 'btn primary', type: 'button', onclick: (e) => busy(e.target, async () => {
+        await fillFromEmail();
+        if (emailText.value.trim()) { showForm(); emailInput.classList.add('hidden'); reopen.classList.remove('hidden'); }
+      }) }, 'Fill in from email'), isNew && !prefill ? byHand : ''));
+    const reopen = el('button', { class: 'linkish small hidden', type: 'button', onclick: () => { emailInput.classList.remove('hidden'); reopen.classList.add('hidden'); } }, 'Show the pasted email');
+    const emailBox = isNew ? el('div', { class: 'rma-email' }, emailInput, emailMsg, reopen) : null;
+    const askBox = el('label', { class: 'rma-askbox' }, 'What BeWhere asked / what to look for', f.request);
     /**
      * Customer for an email: what the email says, then the label (or no-label device list)
      * the serial went out on, then the saved customer with that company / email.
@@ -612,14 +640,14 @@ export function initRma(h, hooks) {
       const before = items.length;
       addSerials(r.serials.join(' '));
       if (r.tracking.length && !f.inbound_tracking.value.trim()) f.inbound_tracking.value = r.tracking.join(' ');
-      if (r.arrived) { f.opened_on.value = r.arrived; f.received_on.value = r.arrived; f.received_on.disabled = false; stage = 'received'; f.awaiting.checked = false; drawSteps(); }
+      if (r.arrived) { f.received_on.value = r.arrived; f.received_on.disabled = false; stage = 'received'; f.awaiting.checked = false; drawSteps(); }
       if (!f.request.value.trim()) f.request.value = r.request;
       if (r.caseNumber && !f.rma_number.value.trim()) { f.rma_number.value = r.caseNumber; f.rma_number.classList.remove('missing'); }
       const custFound = await fillCustomer(r, emailText.value);
       const found = [
         r.serials.length ? `${plural(items.length - before, 'serial')} added (${r.serials.join(', ')})` : 'No serial number found: scan or type it below',
         r.tracking.length ? `tracking ${r.tracking.join(', ')}` : null,
-        r.arrived ? `arrived ${r.arrivedText} (${fmtDay(r.arrived)}): set as the Opened and Received date` : null,
+        r.arrived ? `arrived ${r.arrivedText} (${fmtDay(r.arrived)}): set as the Received date` : null,
         r.caseNumber ? `case # ${r.caseNumber}` : 'no RMA / case number in the email: type yours',
       ].filter(Boolean).join(' · ');
       emailMsg.append(msg(r.serials.length ? 'ok' : 'warn', found + '.'));
@@ -655,67 +683,101 @@ export function initRma(h, hooks) {
     const log = (data.log || []).slice().reverse();
     const current = () => ({ ...data, ...readForm(stage) });
 
+    // Less used details: folded away under More.
+    f.priority = el('select', {}, Object.entries(PRIORITY).map(([v, t]) => el('option', { value: v, selected: v === (data.priority || 'normal') }, t)));
+    input('order_number'); input('inbound_tracking'); input('resolution'); input('batch', { placeholder: 'Not in a batch' });
+    f.notes = el('textarea', { rows: 3 }, data.notes || '');
+    const filled = [data.priority && data.priority !== 'normal' && PRIORITY[data.priority], data.order_number && `order ${data.order_number}`, data.reason, data.inbound_tracking && 'return tracking', data.resolution && 'outcome', data.notes && 'notes'].filter(Boolean);
+    const moreBox = el('details', { class: 'rma-more' }, el('summary', {}, 'More', filled.length ? el('span', { class: 'muted small' }, ` · ${filled.join(', ')}`) : ''),
+      el('div', { class: 'grid' },
+        el('label', {}, 'Priority', f.priority),
+        el('label', {}, 'Original order #', f.order_number),
+        el('label', {}, 'Customer reported', el('input', { list: `rma-why-${uid}`, value: data.reason || '', autocomplete: 'off', oninput: (e) => { data.reason = e.target.value; } })),
+        el('label', {}, 'Return tracking (customer\u2019s own label)', f.inbound_tracking),
+        el('label', { class: 'span2' }, 'Outcome from BeWhere support (replace, credit…)', f.resolution),
+        // Set by "Ship together"; shown only when the RMA is in a batch.
+        el('label', { class: data.batch ? 'span2' : 'span2 hidden' }, 'Shipping batch', f.batch),
+        el('label', { class: 'span2' }, 'Notes', f.notes)),
+      el('datalist', { id: `rma-why-${uid}` }, REASONS.map((d) => el('option', { value: d }))));
+
+    // Buttons: Save → the next step, Save, and More.
+    const nextStep = () => (f.awaiting.checked ? 'arrived' : NEXT[stage]);
+    const mainBtn = el('button', { class: 'btn primary', onclick: (e) => busy(e.target, async () => {
+      if (stage === 'inspected' && !f.awaiting.checked && items.length) await copyReport(current(), null);
+      await save(true);
+    }) });
+    drawMain = () => {
+      const n = nextStep();
+      mainBtn.classList.toggle('hidden', !n);
+      mainBtn.textContent = n === 'arrived' ? 'Save · it arrived' : stage === 'inspected' ? 'Save · send report to BeWhere' : `Save · mark ${NAMES[n]?.toLowerCase()}`;
+    };
+    const moreActions = moreMenu([
+      el('button', { type: 'button', onclick: (e) => copyReport(current(), e.target) }, 'Copy report for BeWhere'),
+      el('button', { type: 'button', onclick: (e) => printLabel(e.target, false) }, 'Save & print issue label'),
+      el('button', { type: 'button', onclick: (e) => printLabel(e.target, true) }, 'Print one label per device'),
+      !isNew ? el('button', { type: 'button', onclick: () => returnLabel(current()) }, 'Return label') : null,
+      !isNew ? el('button', { type: 'button', onclick: () => shipBack(current()) }, 'Ship to customer') : null,
+      !isNew ? el('button', { type: 'button', onclick: () => shipOn(current()) }, 'Ship these devices…') : null,
+      !isNew && hooks.isAdmin() ? el('button', { class: 'danger', type: 'button', onclick: (e) => busy(e.target, async () => {
+        if (!confirm(`Delete ${data.rma_number}? Its history is lost. Labels already bought are not affected.`)) return;
+        await api('DELETE', `/api/rmas/${data.id}`);
+        toast(`${data.rma_number} deleted`);
+        close(); load();
+      }) }, 'Delete RMA') : null,
+    ]);
+
+    formBody.replaceChildren(...[
+      el('section', { class: 'rma-block' },
+        el('h3', {}, 'Case & devices'),
+        el('label', { class: 'rma-num' }, 'RMA / case # (yours or BeWhere\u2019s, required)', input('rma_number', { required: true, placeholder: 'e.g. the case number from BeWhere' })),
+        stepsBox,
+        tagsBox,
+        el('div', { class: 'rma-scanrow' }, scanDevice, scan),
+        scanMsg,
+        el('div', { class: 'rma-count' }, countEl),
+        itemsBox,
+        askBox,
+        ivanBox),
+      el('section', { class: 'rma-block' },
+        el('h3', {}, 'Customer'), picker,
+        el('div', { class: 'grid' },
+          el('label', {}, 'Company', custIn('company')),
+          el('label', {}, 'Contact name', custIn('name'))),
+        addrDetails),
+      moreBox,
+      !isNew ? tracking(data) : null,
+      out,
+      el('div', { class: 'hrow-actions rma-actions' },
+        mainBtn,
+        el('button', { class: 'btn', onclick: (e) => busy(e.target, () => save(false)) }, 'Save'),
+        moreActions),
+      log.length ? el('details', { class: 'rma-log' }, el('summary', {}, `History (${log.length})`),
+        el('ul', {}, log.map((l) => el('li', {}, `${fmtDate(l.t)} — ${l.m}${l.by ? ` (${l.by})` : ''}`)))) : null,
+    ].filter(Boolean));
+
     editor.replaceChildren(...[
       el('div', { class: 'card-head' }, el('h2', {}, isNew ? 'New RMA' : `${data.rma_number} · ${who(data.customer)}`),
         el('button', { class: 'btn ghost small', onclick: close }, 'Close')),
-      el('label', { class: 'rma-num' }, 'RMA / case # (yours or BeWhere\u2019s, required)', input('rma_number', { required: true, placeholder: 'e.g. the case number from BeWhere' })),
-      stepsBox,
-      tagsBox,
       emailBox,
-      el('h3', {}, 'Devices'),
-      el('div', { class: 'rma-scanrow' }, scanDevice, scan),
-      scanMsg,
-      el('div', { class: 'rma-count' }, countEl),
-      itemsBox,
+      formBody,
       el('datalist', { id: devList }, [...new Set([...hooks.devices(), ...getPrefixes().map((p) => p.meaning)])].map((d) => el('option', { value: d }))),
       el('datalist', { id: resList }, ['Won\'t power on', 'Not reporting', 'No GPS fix', 'Battery won\'t charge', 'Cracked case', 'Water damage', 'Works normally'].map((d) => el('option', { value: d }))),
-      el('h3', {}, 'Customer'), picker,
-      el('div', { class: 'grid' },
-        el('label', {}, 'Company', custIn('company')),
-        el('label', {}, 'Contact name', custIn('name')),
-        el('label', {}, 'Customer reported', el('input', { list: `rma-why-${uid}`, value: data.reason || '', autocomplete: 'off', oninput: (e) => { data.reason = e.target.value; } })),
-        el('label', {}, 'Original order #', input('order_number'))),
-      el('datalist', { id: `rma-why-${uid}` }, REASONS.map((d) => el('option', { value: d }))),
-      addrDetails,
-      el('h3', {}, 'Details'),
-      el('div', { class: 'grid' },
-        el('label', {}, 'Priority', f.priority = el('select', {}, Object.entries(PRIORITY).map(([v, t]) => el('option', { value: v, selected: v === (data.priority || 'normal') }, t)))),
-        el('label', {}, 'Shipping batch (set by “Ship together”)', input('batch', { placeholder: 'Not in a batch' })),
-        // New RMA: the device usually arrived the day it is opened, so Received follows Opened.
-        el('label', {}, 'Opened', input('opened_on', { type: 'date', onchange: () => { if (isNew && !f.awaiting.checked) { f.received_on.value = f.opened_on.value; drawSteps(); } } })),
-        el('label', {}, 'Return tracking (if the customer used their own label)', input('inbound_tracking')),
-        el('label', {}, 'Outcome from BeWhere support (replace, credit…)', input('resolution')),
-        el('label', { class: 'span2' }, 'Notes', f.notes = el('textarea', { rows: 3 }, data.notes || ''))),
-      ivanBox,
-      !isNew ? tracking(data) : null,
-      out,
-      el('div', { class: 'row wrap' },
-        el('button', { class: 'btn primary', onclick: (e) => busy(e.target, () => save(false)) }, 'Save'),
-        el('button', { class: 'btn', onclick: (e) => busy(e.target, () => save(true)) }, 'Save & next step'),
-        el('button', { class: 'btn', onclick: (e) => copyReport(current(), e.target) }, 'Copy report for support'),
-        el('button', { class: 'btn', onclick: (e) => printLabel(e.target, false) }, 'Save & print issue label'),
-        el('button', { class: 'btn', onclick: (e) => printLabel(e.target, true) }, 'Print one label per device'),
-        !isNew ? el('button', { class: 'btn', onclick: () => returnLabel(current()) }, 'Return label') : null,
-        !isNew ? el('button', { class: 'btn', onclick: () => shipBack(current()) }, 'Ship to customer') : null,
-        !isNew ? el('button', { class: 'btn', onclick: () => shipOn(current()) }, 'Ship these devices…') : null,
-        !isNew && hooks.isAdmin() ? el('button', { class: 'btn danger', onclick: (e) => busy(e.target, async () => {
-          if (!confirm(`Delete ${data.rma_number}? Its history is lost. Labels already bought are not affected.`)) return;
-          await api('DELETE', `/api/rmas/${data.id}`);
-          toast(`${data.rma_number} deleted`);
-          close(); load();
-        }) }, 'Delete') : null),
-      log.length ? el('details', { class: 'rma-log' }, el('summary', {}, `History (${log.length})`),
-        el('ul', {}, log.map((l) => el('li', {}, `${fmtDate(l.t)} — ${l.m}${l.by ? ` (${l.by})` : ''}`)))) : null,
     ].filter(Boolean));
     drawSteps();
     editor.classList.remove('hidden');
     editor.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    scan.focus({ preventScroll: true });
+    (formBody.classList.contains('hidden') ? emailText : scan).focus({ preventScroll: true });
 
+    // Opened = the day it arrived (Received on); an RMA waiting for its device keeps the day it was made.
+    function openedOn() {
+      const rec = !f.awaiting.checked && f.received_on.value;
+      if (!rec) return data.opened_on || todayKey();
+      return isNew || !data.opened_on || rec < data.opened_on ? rec : data.opened_on;
+    }
     function readForm(st) {
       if (scan.value.trim()) { addSerials(scan.value); scan.value = ''; }
       return {
-        rma_number: f.rma_number.value.trim(), opened_on: f.opened_on.value, received_on: f.awaiting.checked ? '' : f.received_on.value, stage: st, order_number: f.order_number.value.trim(),
+        rma_number: f.rma_number.value.trim(), opened_on: openedOn(), received_on: f.awaiting.checked ? '' : f.received_on.value, stage: st, order_number: f.order_number.value.trim(),
         customer: Object.fromEntries(Object.entries(cust).map(([k, v]) => [k, v.value.trim()])),
         items: items.map((i) => ({ serial: String(i.serial || '').trim(), device: String(i.device || '').trim(), result: i.result || '', finding: String(i.finding || '').trim() })),
         reason: String(data.reason || '').trim(), resolution: f.resolution.value.trim(), inbound_tracking: f.inbound_tracking.value.trim(),

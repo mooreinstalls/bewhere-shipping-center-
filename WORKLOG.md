@@ -84,3 +84,4 @@ your setup in Render / Shippo / Anthropic) is not shown.
 | 2026-12-22 | — | Calculator suggests the poly bag first when devices fit (not in Regular boxes / Factory cartons modes) |
 | 2026-12-23 | — | RMA: Fill in from email fills the customer (email lines/address, the label or device list the serial shipped on, saved customer) |
 | 2026-12-23 | — | RMA email reader handles forwarded threads: case # from subject, arrival dated from the message that said it, end customer from the signature block + its sender, links/URLs ignored, What BeWhere asked = just that message |
+| 2026-12-23 | — | RMAs simplified: email-first New RMA, 3 blocks + More, one date, Save · next step / Save / More menu; filter bar and short rows in the list |
