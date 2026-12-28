@@ -383,6 +383,48 @@ function renderFiles() {
       f.preview ? el('img', { src: f.preview, alt: f.name }) : el('span', {}, f.badge || 'PDF', el('br'), f.name.slice(0, 18)),
       el('button', { onclick: () => { ship.files.splice(i, 1); renderFiles(); }, 'aria-label': 'Remove' }, '×')));
   });
+  renderOrderPreview();
+}
+
+// ---- Order file under Summary: the uploaded photo / PDF / spreadsheet, to check the details against ----
+let sheetPreviews = []; // from Read order: [{ file, tabs: [{ name, rows }] }]
+const pdfUrl = (f) => (f.pdfUrl ||= URL.createObjectURL(f.blob));
+function sheetTable(tab) {
+  return el('table', { class: 'sheet-prev' }, ...tab.rows.map((r) => el('tr', {}, ...r.map((v) => el('td', {}, v)))));
+}
+function renderOrderPreview() {
+  const box = clear($('#orderPreview'));
+  const files = ship.files.filter((f) => f.preview || f.type === 'application/pdf');
+  const sheets = sheetPreviews.filter((p) => ship.files.some((f) => f.name === p.file));
+  box.classList.toggle('hidden', !files.length && !sheets.length);
+  if (!files.length && !sheets.length) return;
+  box.append(el('div', { class: 'op-head' }, el('h3', {}, 'Order file'), el('span', { class: 'muted small' }, 'click to enlarge')));
+  for (const f of files) {
+    const thumb = f.preview
+      ? el('img', { src: f.preview, alt: f.name })
+      : el('iframe', { src: `${pdfUrl(f)}#toolbar=0&navpanes=0&view=FitH`, title: f.name, tabindex: '-1' });
+    box.append(el('button', { type: 'button', class: 'op-item', title: `${f.name} — click to enlarge`, onclick: () => openPreview(f) },
+      thumb, el('span', { class: 'op-name' }, f.name)));
+  }
+  for (const p of sheets) {
+    for (const t of p.tabs) {
+      box.append(el('button', { type: 'button', class: 'op-item sheet', title: 'Click to enlarge', onclick: () => openPreview({ name: `${p.file} · ${t.name}`, tab: t }) },
+        el('div', { class: 'sheet-wrap' }, sheetTable(t)), el('span', { class: 'op-name' }, `${p.file} · ${t.name}`)));
+    }
+  }
+}
+function openPreview(f) {
+  const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const body = f.tab ? el('div', { class: 'sheet-wrap big' }, sheetTable(f.tab))
+    : f.preview ? el('img', { src: f.preview, alt: f.name })
+    : el('iframe', { src: pdfUrl(f), title: f.name });
+  const ov = el('div', { class: 'preview-overlay', onclick: (e) => { if (e.target === ov) close(); } },
+    el('div', { class: 'preview-box' },
+      el('div', { class: 'preview-bar' }, el('strong', {}, f.name), el('button', { type: 'button', class: 'btn small', onclick: close }, 'Close')),
+      body));
+  document.body.append(ov);
+  document.addEventListener('keydown', onKey);
 }
 
 $('#extractBtn').addEventListener('click', (e) => busy(e.target, async () => {
@@ -396,6 +438,8 @@ $('#extractBtn').addEventListener('click', (e) => busy(e.target, async () => {
   form.append('text', $('#orderText').value);
   for (const f of ship.files) form.append('files', f.blob, f.name);
   const r = await api('POST', '/api/extract', undefined, { form });
+  sheetPreviews = r.sheet_previews || [];
+  renderOrderPreview();
   // Email is not filled in from orders (type it in if the customer should get carrier emails).
   const noEmail = (l) => (l || []).filter((f) => f !== 'email');
   fillRecipient({ ...r.recipient, email: '' }, noEmail(r.missing_fields), noEmail(r.unverified_fields));
@@ -437,6 +481,7 @@ function resetShip() {
   ship.finished = false;
   $('#orderText').value = '';
   ship.files = [];
+  sheetPreviews = [];
   renderFiles();
   fillRecipient({}, [], []);
   $('#orderNumber').value = '';

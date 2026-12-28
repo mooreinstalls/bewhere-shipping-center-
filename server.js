@@ -16,7 +16,7 @@ import * as shippo from './src/shippo.js';
 import { suggestPackages, MODES } from './src/packing.js';
 import { parseLabeled, extractWithAI, finalize, aiAvailable, REQUIRED_ADDRESS_FIELDS } from './src/extract.js';
 import { extractText, getDocumentProxy } from 'unpdf';
-import { isSheet, isOldXls, sheetToText } from './src/sheet.js';
+import { isSheet, isOldXls, sheetToText, readSheetTabs } from './src/sheet.js';
 import { deviceListRouter, cleanDeviceList, labelCustomer } from './src/devicelist.js';
 import { deviceLogRouter, logDevices } from './src/devicelog.js';
 import { prefixRouter, serialPrefixes } from './src/prefixes.js';
@@ -33,7 +33,7 @@ app.use(helmet({
       defaultSrc: ["'self'"],
       imgSrc: ["'self'", 'data:', 'blob:'],
       connectSrc: ["'self'"],
-      frameSrc: ["'self'", 'https://*.goshippo.com', 'https://*.amazonaws.com'],
+      frameSrc: ["'self'", 'blob:', 'https://*.goshippo.com', 'https://*.amazonaws.com'],
       objectSrc: ["'none'"],
       upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null,
     },
@@ -484,6 +484,18 @@ app.post('/api/extract', upload.array('files', 12), wrap(async (req, res) => {
       try { sheetTexts.push(sheetToText(f)); } catch (e) { sheetWarnings.push(e.message); }
     }
   }
+  // A look at each spreadsheet as it is (visible tabs, non-empty rows), to check the order against.
+  const sheetPreviews = [];
+  for (const f of uploads.filter((x) => isSheet(x) && !isOldXls(x))) {
+    try {
+      const tabs = readSheetTabs(f).map((t) => ({
+        name: String(t.name || '').slice(0, 60),
+        rows: (t.rows || []).map((r) => (r || []).slice(0, 15).map((v) => String(v ?? '').slice(0, 80)))
+          .filter((r) => r.some((v) => v.trim())).slice(0, 80),
+      })).filter((t) => t.rows.length).slice(0, 8);
+      if (tabs.length) sheetPreviews.push({ file: f.originalname, tabs });
+    } catch { /* already warned above */ }
+  }
   const files = uploads.filter((f) => !isSheet(f) && !isOldXls(f));
   const text = [pasted, ...sheetTexts].filter((t) => t.trim()).join('\n\n').slice(0, 80_000);
   if (!text.trim() && !files.length) throw bad(sheetWarnings[0] || 'Nothing could be read from those files.');
@@ -510,6 +522,7 @@ app.post('/api/extract', upload.array('files', 12), wrap(async (req, res) => {
   const result = finalize({ local, ai, text: allText, hadFiles: hasImages, devices });
   if (aiError) result.warnings.unshift(aiError);
   result.warnings.unshift(...sheetWarnings);
+  result.sheet_previews = sheetPreviews;
   db.prepare('INSERT INTO orders(created_at, order_number, raw_text, extraction, recipient, items) VALUES(?,?,?,?,?,?)')
     .run(Date.now(), result.order_number, allText.slice(0, 50_000), JSON.stringify({ ai, local }), JSON.stringify(result.recipient), JSON.stringify(result.items));
   res.json(result);
